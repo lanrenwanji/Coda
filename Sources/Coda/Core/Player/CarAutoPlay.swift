@@ -60,7 +60,7 @@ public final class CarAutoPlay {
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             Task { @MainActor in
                 guard let self else { return }
-                let raw = (note.userInfo?[AVAudioSession.routeChangeReasonKey] as? NSNumber)?.uintValue
+                let raw = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue
                 let reason = raw.map { AVAudioSession.RouteChangeReason(rawValue: $0) }
                 if reason == .newDeviceAvailable || reason == .routeConfigurationChange {
                     self.attempt(reason: "音频路由变化", delay: 0.8)

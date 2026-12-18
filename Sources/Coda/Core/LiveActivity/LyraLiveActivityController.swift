@@ -314,8 +314,7 @@ public final class LyraLiveActivityController {
     }
 
     private func refreshMotionFrame(at time: TimeInterval) {
-        guard let url = motionURL, let generator = motionGenerator, !generatingFrame else { return }
-        let trackID = artworkTrackID
+        guard let url = motionURL, let generator = motionGenerator, !generatingFrame, let trackID = artworkTrackID else { return }
         let videoTime: TimeInterval
         if motionDuration > 0 {
             videoTime = max(0, time).truncatingRemainder(dividingBy: motionDuration)
