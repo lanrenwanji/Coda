@@ -75,16 +75,33 @@ struct KaraokeGlyphRenderer {
     private var tiles: [Tile] = []
     private var cachedBounds: CGRect = .null
     private var attributed: NSAttributedString?
+    /// 二改：只画注音（底字透明）的整行排版，单独成层，避免逐字切块把悬出的假名裁掉。
+    private var rubyLayer: NSAttributedString?
+    private var rubyOverlay: (image: CGImage, rect: CGRect)?
     private var timing: [LyricTimingTextAttribute] = []
     private var ranges: [NSRange] = []
     private var size: CGFloat = 0
 
     mutating func update(line: LyricLine, words: [LyricWord], segments: [RubySegment],
                          style: RubyAttributedString.Style) {
-        attributed = RubyAttributedString.make(segments, style: style)
+        // The tiles are cut per character advance so each glyph can be wiped on
+        // its own. A reading wider than its base overhangs that advance and
+        // used to be clipped by the cut (くちびる over 唇 lost its く), so the
+        // base is typeset without ruby for the tiles and the reading is drawn
+        // once for the whole line underneath.
+        let annotated = segments.contains { !($0.ruby ?? "").isEmpty }
+        attributed = RubyAttributedString.make(segments, style: style, annotateRuby: false)
+        if annotated {
+            var rubyStyle = style
+            rubyStyle.color = PlatformColor.clear
+            rubyLayer = RubyAttributedString.make(segments, style: rubyStyle)
+        } else {
+            rubyLayer = nil
+        }
         size = style.size
         cachedBounds = .null
         tiles = []
+        rubyOverlay = nil
         let joined = words.map(\.text).joined()
         let source = TimedLyricTextBuilder.attributes(from: words.map {
             LyricSyllable(text: $0.text, startTime: $0.start, endTime: $0.end)
@@ -144,6 +161,9 @@ struct KaraokeGlyphRenderer {
             cachedScale = tileScale
             lastPhases = []
             tiles = makeTiles(attributed, bounds: bounds, scale: tileScale)
+        }
+        if let rubyOverlay {
+            context.draw(rubyOverlay.image, in: rubyOverlay.rect)
         }
         guard !tiles.isEmpty else {
             RubyAttributedString.draw(attributed, in: bounds, context: context)
@@ -206,7 +226,7 @@ struct KaraokeGlyphRenderer {
         colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 1, alpha: 0)] as CFArray,
         locations: [0, 1])!
 
-    private func makeTiles(_ string: NSAttributedString, bounds: CGRect, scale: CGFloat) -> [Tile] {
+    private mutating func makeTiles(_ string: NSAttributedString, bounds: CGRect, scale: CGFloat) -> [Tile] {
         let fitted = RubyAttributedString.fittedSize(string, width: bounds.width)
         let height = max(bounds.height, ceil(fitted.height))
         let width = bounds.width
@@ -221,6 +241,25 @@ struct KaraokeGlyphRenderer {
             CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), nil)
         CTFrameDraw(frame, bitmap)
         guard let image = bitmap.makeImage() else { return [] }
+        // The readings of the whole line, drawn once. Their base glyphs are
+        // transparent, so this layer holds nothing but the annotations.
+        rubyOverlay = nil
+        if let rubyLayer,
+           let rubyBitmap = CGContext(data: nil, width: Int(ceil(width * scale)),
+                height: Int(ceil(height * scale)), bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            rubyBitmap.scaleBy(x: scale, y: scale)
+            rubyBitmap.textMatrix = .identity
+            let rubyFramesetter = CTFramesetterCreateWithAttributedString(rubyLayer)
+            let rubyFrame = CTFramesetterCreateFrame(rubyFramesetter, CFRangeMake(0, 0),
+                CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), nil)
+            CTFrameDraw(rubyFrame, rubyBitmap)
+            if let rubyImage = rubyBitmap.makeImage() {
+                rubyOverlay = (rubyImage, CGRect(x: bounds.minX, y: bounds.maxY - height,
+                                                 width: width, height: height))
+            }
+        }
         let lines = CTFrameGetLines(frame) as! [CTLine]
         var origins = [CGPoint](repeating: .zero, count: lines.count)
         CTFrameGetLineOrigins(frame, CFRangeMake(0, 0), &origins)

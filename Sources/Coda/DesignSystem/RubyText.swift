@@ -17,7 +17,8 @@ enum RubyAttributedString {
     /// karaoke wipe. A reading follows the dimmest character it sits over, so
     /// it never lights up ahead of the kanji it belongs to.
     static func make(
-        _ segments: [RubySegment], style: Style, alphas: [Double]? = nil
+        _ segments: [RubySegment], style: Style, alphas: [Double]? = nil,
+        annotateRuby: Bool = true
     ) -> NSAttributedString {
         let baseFont = font(style.size, style.weight, style.rounded)
         let rubyFont = font(style.size * style.rubyScale, .medium, style.rounded)
@@ -42,7 +43,7 @@ enum RubyAttributedString {
             cursor += segment.text.count
             let span = alphas.map { a in (start..<cursor).map { $0 < a.count ? a[$0] : 1 } }
 
-            guard let ruby = segment.ruby, !ruby.isEmpty else {
+            guard annotateRuby, let ruby = segment.ruby, !ruby.isEmpty else {
                 output.append(tinted(segment.text, baseAttributes, span, style.color))
                 continue
             }

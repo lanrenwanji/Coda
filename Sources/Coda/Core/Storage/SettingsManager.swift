@@ -537,8 +537,9 @@ final class SettingsManager: ObservableObject {
         // Carry over the old on/off romaji toggle for anyone who had it on.
         let storedAnnotation = defaults.string(forKey: Keys.annotation).flatMap(LyricsAnnotation.init)
             ?? (defaults.bool(forKey: Keys.showRomaji) ? .romaji : .off)
-        // Furigana no longer has a settings entry; keep only the romaji toggle.
-        let annotation = storedAnnotation == .furigana ? LyricsAnnotation.off : storedAnnotation
+        // 二改：恢复「汉字读音（假名注音）」入口。上游把已存的 .furigana 强制改回
+        // .off，代码管线其实一直保留，这里不再抹掉用户的选择。
+        let annotation = storedAnnotation
         lyricsAnnotation = annotation
         defaults.set(annotation.rawValue, forKey: Keys.annotation)
         defaults.set(true, forKey: Keys.verbatimLyrics)
