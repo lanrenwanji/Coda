@@ -84,7 +84,7 @@ struct LyraLockScreenCard: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.title)
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Text(state.subtitle)
@@ -97,7 +97,7 @@ struct LyraLockScreenCard: View {
                     Image(systemName: state.isLoved ? "heart.fill" : "heart")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(state.isLoved ? Color.pink : Color.white.opacity(0.9))
-                        .frame(width: 34, height: 34)
+                        .frame(width: 30, height: 30)
                 }
                 .buttonStyle(.plain)
             }
@@ -159,17 +159,17 @@ struct LyraLockLyrics: View {
     let state: LyraActivityAttributes.ContentState
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2) {
             ForEach(Array(state.lyricTexts.enumerated()), id: \.offset) { index, line in
                 let isActive = index == state.lyricActive
                 Text(line)
-                    .font(.system(size: isActive ? 16 : 12, weight: isActive ? .semibold : .regular))
+                    .font(.system(size: isActive ? 15 : 11, weight: isActive ? .semibold : .regular))
                     .foregroundStyle(Color.white.opacity(isActive ? 1 : 0.52))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
         }
-        .frame(height: 54)
+        .frame(height: 46)
         .clipped()
     }
 }
@@ -228,7 +228,7 @@ struct LyraProgress: View {
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.72))
         }
-        .frame(height: 14)
+        .frame(height: 12)
     }
 
     static func timeText(_ value: Double) -> String {
