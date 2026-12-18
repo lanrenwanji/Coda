@@ -9,6 +9,11 @@
 <p align="center">面向 Mac、iPhone 与 iPad 的原生 SwiftUI 音乐客户端。</p>
 
 <p align="center">
+  <b>本仓库是二改 fork</b>：独立包名 <code>com.lanrenwanji.coda</code>，可与官方版共存；
+  差异清单见 <a href="docs/二改说明.md">docs/二改说明.md</a>。
+</p>
+
+<p align="center">
   macOS 15+ · iOS / iPadOS 16+ · 开源免费
 </p>
 
