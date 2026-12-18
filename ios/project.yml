@@ -58,7 +58,6 @@ targets:
     settings:
       base:
         PRODUCT_NAME: LyraLiveActivity
-        PRODUCT_MODULE_NAME: CodaCore
         PRODUCT_BUNDLE_IDENTIFIER: com.lanrenwanji.coda.LiveActivity
         INFOPLIST_FILE: LyraLiveActivity/Info.plist
         GENERATE_INFOPLIST_FILE: NO
