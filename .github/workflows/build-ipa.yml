@@ -96,5 +96,5 @@ jobs:
           set -euo pipefail
           TAG="build-${{ github.run_number }}"
           gh release create "$TAG" dist/*.ipa \
-            --title "Lyra $VERSION ($BUILD_NUMBER) · 重新命名" \
-            --notes "重新命名版：Coda 二改 → Lyra。由 GitHub Actions 自动编译的未签名 IPA，需自行签名后安装。"
+            --title "Lyra $VERSION ($BUILD_NUMBER)" \
+            --notes "由 GitHub Actions 自动编译的未签名 IPA，需自行签名后安装。本版并入 coda-plugins 里不冲突的快捷指令、车机自动播放与底栏圆形封面。"

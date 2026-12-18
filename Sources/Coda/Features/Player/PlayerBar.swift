@@ -566,7 +566,7 @@ private struct DockedPlayerBar: View {
                 controls(showsPanelControls: proxy.size.width >= 640)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
             .frame(width: proxy.size.width, height: Theme.Layout.playerBarHeight)
         }
         .frame(height: Theme.Layout.playerBarHeight)

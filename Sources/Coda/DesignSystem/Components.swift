@@ -465,12 +465,12 @@ struct PlayerArtworkFrame: ViewModifier {
     let style: Style
     var cornerRadius: CGFloat? = nil
 
-    private var shape: RoundedRectangle {
-        // Keep small portrait covers visibly rounded while scaling larger covers.
-        let radius = style == .detail
-            ? min(18, max(6, size * 18 / 340))
-            : max(4, size * 5 / 40)
-        return RoundedRectangle(cornerRadius: cornerRadius ?? radius, style: .continuous)
+    private var shape: AnyShape {
+        if style == .dock {
+            return AnyShape(Circle())
+        }
+        let radius = min(18, max(6, size * 18 / 340))
+        return AnyShape(RoundedRectangle(cornerRadius: cornerRadius ?? radius, style: .continuous))
     }
 
     func body(content: Content) -> some View {
