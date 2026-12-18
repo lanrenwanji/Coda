@@ -77,7 +77,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist" || true
           mkdir -p "$RUNNER_TEMP/payload/Payload" dist
           cp -R "$APP" "$RUNNER_TEMP/payload/Payload/"
-          (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/dist/Coda-$VERSION-$BUILD_NUMBER-unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/dist/Lyra-$VERSION-$BUILD_NUMBER-unsigned.ipa" Payload)
           ls -lh dist/
 
       - uses: actions/upload-artifact@v4
@@ -93,5 +93,5 @@ jobs:
           set -euo pipefail
           TAG="build-${{ github.run_number }}"
           gh release create "$TAG" dist/*.ipa \
-            --title "Coda 二改 $VERSION ($BUILD_NUMBER)" \
+            --title "Lyra $VERSION ($BUILD_NUMBER)" \
             --notes "由 GitHub Actions 自动编译的未签名 IPA，需自行签名后安装。"
