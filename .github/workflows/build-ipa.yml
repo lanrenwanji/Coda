@@ -9,6 +9,9 @@ name: 构建未签名 IPA
 #
 # 镜像用 macos-15：同一个镜像里带了 Xcode 26.3（默认仍是 16.4，必须显式指定），
 # 而 macos-26 在这台账号上长期排不到机器。
+#
+# 分支约定：本工作流只存在于二改分支 lyra 上；main 是上游原样镜像，不要改。
+# 手动触发时记得在 “Use workflow from” 里选 lyra 分支。
 
 on:
   workflow_dispatch:
