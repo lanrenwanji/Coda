@@ -1223,8 +1223,10 @@ final class PlayerService: ObservableObject {
         #else
         let visible = MainWindowVisibility.shared.isVisible
         #endif
-        if AudioSpectrum.isSamplingEnabled != visible {
-            AudioSpectrum.isSamplingEnabled = visible
+        // 二改：锁屏 / 灵动岛实时活动的声纹需要在后台继续采样。
+        let shouldSample = visible || isPlaying
+        if AudioSpectrum.isSamplingEnabled != shouldSample {
+            AudioSpectrum.isSamplingEnabled = shouldSample
         }
     }
 

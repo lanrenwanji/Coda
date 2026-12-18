@@ -212,6 +212,27 @@ private struct GeneralSettingsPage: View {
         SettingsPageForm {
             Section { themePicker }
             Section {
+                Picker("底栏样式", selection: $settings.bottomBarStyle) {
+                    ForEach(LyraBottomBarStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+            } header: {
+                Text("底栏")
+            } footer: {
+                Text("原始版本：系统原样；滚动收缩：向下滚动时自动收起底栏（iOS 26 原生底栏）；Safari 风格：悬浮胶囊底栏。")
+            }
+            Section {
+                toggle("锁屏 / 灵动岛实时活动", detail: "在锁屏和灵动岛显示正在播放的歌曲、全屏封面与控制按钮", isOn: $settings.liveActivityEnabled)
+                if settings.liveActivityEnabled {
+                    toggle("锁屏显示歌词", detail: "在锁屏实时活动中居中滚动显示当前歌词", isOn: $settings.lockScreenLyricsEnabled)
+                }
+            } header: {
+                Text("实时活动")
+            } footer: {
+                Text("播放时若开启「动态封面」，锁屏全屏封面会随播放动态变化；后台刷新需要在系统设置中允许定位权限。")
+            }
+            Section {
                 toggle("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
                 toggle("允许与其他应用同时播放", detail: "锁屏、控制中心与车载将不显示播放的歌曲", isOn: $settings.mixWithOtherApps)
                 if UIDevice.current.userInterfaceIdiom == .phone {

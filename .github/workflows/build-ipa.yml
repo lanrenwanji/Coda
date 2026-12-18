@@ -55,6 +55,15 @@ jobs:
           echo "BUILD_NUMBER=$BUILD_NUM" >> "$GITHUB_ENV"
           echo "版本 $VERSION ($BUILD_NUM)"
 
+      - name: 生成 Xcode 工程（xcodegen）
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          cd ios
+          xcodegen generate
+
       - name: 构建 iOS（未签名）
         run: |
           set -euo pipefail
@@ -97,4 +106,4 @@ jobs:
           TAG="build-${{ github.run_number }}"
           gh release create "$TAG" dist/*.ipa \
             --title "Lyra $VERSION ($BUILD_NUMBER)" \
-            --notes "由 GitHub Actions 自动编译的未签名 IPA，需自行签名后安装。本版并入 coda-plugins 里不冲突的快捷指令、车机自动播放与底栏圆形封面。"
+            --notes "由 GitHub Actions 自动编译的未签名 IPA，需自行签名后安装。本版新增原生锁屏 / 灵动岛实时活动（全屏封面、动态封面、锁屏歌词、播放控制），以及底栏样式切换（原始版本 / 滚动收缩 / Safari 风格）。"

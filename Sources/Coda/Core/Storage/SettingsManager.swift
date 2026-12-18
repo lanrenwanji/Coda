@@ -202,6 +202,23 @@ enum PlaybackQualityLevel: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// 二改：底栏样式（对应 CodaTweak 的原始版本 / 滚动收缩 / Safari 风格）。
+enum LyraBottomBarStyle: String, CaseIterable, Identifiable {
+    case original
+    case scrollCollapse
+    case safari
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .original: return "原始版本"
+        case .scrollCollapse: return "滚动收缩"
+        case .safari: return "Safari 风格"
+        }
+    }
+}
+
 @MainActor
 final class SettingsManager: ObservableObject {
     static let shared = SettingsManager()
@@ -229,6 +246,9 @@ final class SettingsManager: ObservableObject {
         static let legacySourceKeys = ["settings.enableUnblock", "settings.enabledUnblockSources"]
         static let autoCheckUpdates = "settings.autoCheckUpdates"
         static let desktopLyrics = "settings.showDesktopLyrics"
+        static let lyraBottomBarStyle = "settings.lyraBottomBarStyle"
+        static let liveActivityEnabled = "settings.liveActivityEnabled"
+        static let lockScreenLyricsEnabled = "settings.lockScreenLyricsEnabled"
         static let automix = "settings.automixEnabled"
         /// Removed with the old macOS AutoMix stack, deleted at launch.
         static let legacyAutoMixKeys = [
@@ -440,6 +460,22 @@ final class SettingsManager: ObservableObject {
     @Published var showDesktopLyrics: Bool {
         didSet { RunLog.setting("桌面歌词", oldValue, showDesktopLyrics); UserDefaults.standard.set(showDesktopLyrics, forKey: Keys.desktopLyrics) }
     }
+    // MARK: - 二改：底栏样式 / 锁屏与灵动岛实时活动
+
+    /// 底栏样式：原始版本、滚动收缩、Safari 风格（悬浮胶囊）。
+    @Published var bottomBarStyle: LyraBottomBarStyle {
+        didSet { RunLog.setting("底栏样式", oldValue.rawValue, bottomBarStyle.rawValue); UserDefaults.standard.set(bottomBarStyle.rawValue, forKey: Keys.lyraBottomBarStyle) }
+    }
+
+    /// 锁屏 / 灵动岛实时活动总开关。
+    @Published var liveActivityEnabled: Bool {
+        didSet { RunLog.setting("实时活动", oldValue, liveActivityEnabled); UserDefaults.standard.set(liveActivityEnabled, forKey: Keys.liveActivityEnabled) }
+    }
+
+    /// 实时活动锁屏卡片里显示滚动歌词。
+    @Published var lockScreenLyricsEnabled: Bool {
+        didSet { RunLog.setting("锁屏歌词", oldValue, lockScreenLyricsEnabled); UserDefaults.standard.set(lockScreenLyricsEnabled, forKey: Keys.lockScreenLyricsEnabled) }
+    }
 
     /// The AutoMix master switch (MeloX AutoMix, both platforms). Opt-in:
     /// AutoMix analyzes the upcoming track's audio, which costs CPU and,
@@ -546,6 +582,9 @@ final class SettingsManager: ObservableObject {
         Keys.legacySourceKeys.forEach(defaults.removeObject(forKey:))
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
+        bottomBarStyle = defaults.string(forKey: Keys.lyraBottomBarStyle).flatMap(LyraBottomBarStyle.init) ?? .original
+        liveActivityEnabled = defaults.object(forKey: Keys.liveActivityEnabled) as? Bool ?? true
+        lockScreenLyricsEnabled = defaults.object(forKey: Keys.lockScreenLyricsEnabled) as? Bool ?? true
         automixEnabled = defaults.object(forKey: Keys.automix) as? Bool ?? false
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))
         #if os(iOS)

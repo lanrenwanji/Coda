@@ -18,6 +18,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         PerformanceMonitor.shared.start()
         ShakeOrientationController.shared.activate()
         CarAutoPlay.shared.start()
+        LyraLiveHost.startLiveActivity()
         return true
     }
 

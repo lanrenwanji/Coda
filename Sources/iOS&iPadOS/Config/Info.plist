@@ -20,6 +20,25 @@
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>
+        <string>location</string>
+    </array>
+    <!-- 二改：锁屏 / 灵动岛实时活动 -->
+    <key>NSSupportsLiveActivities</key>
+    <true/>
+    <key>NSSupportsLiveActivitiesFrequentUpdates</key>
+    <true/>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>播放歌曲时用于保持锁屏与灵动岛实时活动持续刷新歌词和封面（位置仅用于后台保活，不会保存或上传）。</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.lanrenwanji.coda</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>lyra</string>
+            </array>
+        </dict>
     </array>
     <!-- .codaplugin packages (Settings ▸ 插件 ▸ 从文件安装). Without this the
          file picker sees them as an unknown type and greys them out. -->

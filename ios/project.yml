@@ -34,6 +34,8 @@ targets:
     dependencies:
       - package: Coda
         product: CodaCore
+      - target: LyraLiveActivity
+        embed: true
     settings:
       base:
         # CODE_SIGN_ENTITLEMENTS is deliberately NOT set here. Target-level build
@@ -46,6 +48,27 @@ targets:
           DEVELOPMENT_TEAM: 9ZGVJ862WJ
         Release:
           DEVELOPMENT_TEAM: M2DXV97G43
+  LyraLiveActivity:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: LyraLiveActivity/LyraLiveActivityWidget.swift
+      - path: ../Sources/Coda/Core/LiveActivity/LyraLiveActivityShared.swift
+    settings:
+      base:
+        PRODUCT_NAME: LyraLiveActivity
+        PRODUCT_MODULE_NAME: CodaCore
+        PRODUCT_BUNDLE_IDENTIFIER: com.lanrenwanji.coda.LiveActivity
+        INFOPLIST_FILE: LyraLiveActivity/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "1.3.0"
+        CURRENT_PROJECT_VERSION: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
   CodaIOSCoreTests:
     type: bundle.unit-test
     platform: iOS
@@ -75,6 +98,7 @@ schemes:
     build:
       targets:
         CodaIOS: all
+        LyraLiveActivity: all
     run:
       config: Debug
     test:
