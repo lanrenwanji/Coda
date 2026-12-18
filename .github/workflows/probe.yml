@@ -1,0 +1,27 @@
+name: 探针
+
+# 临时工作流：确认 fork 上哪些 macOS 镜像能拿到机器、装了哪些 Xcode。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/probe.yml"
+
+jobs:
+  macos15:
+    runs-on: macos-15
+    steps:
+      - run: |
+          sw_vers
+          ls /Applications | grep -i xcode || true
+          xcodebuild -version
+          swift --version
+
+  macos26:
+    runs-on: macos-26
+    steps:
+      - run: |
+          sw_vers
+          ls /Applications | grep -i xcode || true
+          xcodebuild -version
