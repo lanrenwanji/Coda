@@ -227,10 +227,10 @@ struct KaraokeGlyphRenderer {
         locations: [0, 1])!
 
     private mutating func makeTiles(_ string: NSAttributedString, bounds: CGRect, scale: CGFloat) -> [Tile] {
+        let width = bounds.width
         let plainFitted = RubyAttributedString.fittedSize(string, width: width)
         let rubyFitted = rubyLayer.map { RubyAttributedString.fittedSize($0, width: width) }
         let height = max(bounds.height, max(ceil(plainFitted.height), ceil(rubyFitted?.height ?? 0)))
-        let width = bounds.width
         guard width.isFinite, height.isFinite, width < 8192, height < 16384,
               let bitmap = CGContext(data: nil, width: Int(ceil(width * scale)), height: Int(ceil(height * scale)),
                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
