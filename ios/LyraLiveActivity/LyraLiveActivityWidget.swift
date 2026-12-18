@@ -80,7 +80,7 @@ struct LyraLockScreenCard: View {
     let state: LyraActivityAttributes.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.title)
@@ -88,7 +88,7 @@ struct LyraLockScreenCard: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Text(state.subtitle)
-                        .font(.system(size: 13))
+                        .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.78))
                         .lineLimit(1)
                 }
@@ -110,7 +110,7 @@ struct LyraLockScreenCard: View {
             LyraControls(state: state, compact: false)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
         .background {
             ZStack {
@@ -246,9 +246,9 @@ struct LyraControls: View {
             Spacer(minLength: 0)
             Button(intent: LyraLivePreviousIntent()) {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 30)
+                    .frame(width: 32, height: 26)
             }
             .buttonStyle(.plain)
 
@@ -256,15 +256,15 @@ struct LyraControls: View {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 21, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 32)
+                    .frame(width: 38, height: 28)
             }
             .buttonStyle(.plain)
 
             Button(intent: LyraLiveNextIntent()) {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 30)
+                    .frame(width: 32, height: 26)
             }
             .buttonStyle(.plain)
 
@@ -272,11 +272,11 @@ struct LyraControls: View {
                 Image(systemName: "airplayaudio")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 32, height: 30)
+                    .frame(width: 30, height: 26)
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 32)
+        .frame(height: 28)
     }
 }
 
