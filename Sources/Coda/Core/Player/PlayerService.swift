@@ -293,8 +293,11 @@ final class PlayerService: ObservableObject {
     var upcomingTracks: [Track] {
         guard !activeQueue.isEmpty, currentIndex >= 0 else { return playNextList }
         let rest = activeQueue.suffix(from: min(currentIndex + 1, activeQueue.count))
-        return playNextList + Array(rest.prefix(200))
+        // 二改：队列预览从 200 条放宽到 500 条，长歌单不用再靠反复「接下来播放」往后拖。
+        return playNextList + Array(rest.prefix(Self.upcomingPreviewLimit))
     }
+
+    private static let upcomingPreviewLimit = 500
 
     var hasCurrentTrack: Bool { currentTrack != nil }
 

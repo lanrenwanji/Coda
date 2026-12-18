@@ -227,8 +227,9 @@ struct KaraokeGlyphRenderer {
         locations: [0, 1])!
 
     private mutating func makeTiles(_ string: NSAttributedString, bounds: CGRect, scale: CGFloat) -> [Tile] {
-        let fitted = RubyAttributedString.fittedSize(string, width: bounds.width)
-        let height = max(bounds.height, ceil(fitted.height))
+        let plainFitted = RubyAttributedString.fittedSize(string, width: width)
+        let rubyFitted = rubyLayer.map { RubyAttributedString.fittedSize($0, width: width) }
+        let height = max(bounds.height, max(ceil(plainFitted.height), ceil(rubyFitted?.height ?? 0)))
         let width = bounds.width
         guard width.isFinite, height.isFinite, width < 8192, height < 16384,
               let bitmap = CGContext(data: nil, width: Int(ceil(width * scale)), height: Int(ceil(height * scale)),
@@ -236,9 +237,14 @@ struct KaraokeGlyphRenderer {
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
         bitmap.scaleBy(x: scale, y: scale)
         bitmap.textMatrix = .identity
+        // Without the annotation the first line reports a shorter ascent, and
+        // Core Text would pin it to the top of the box — lifting every glyph by
+        // the height the reading occupied. Push the plain line back down by
+        // exactly that difference so the tiles land on the readings.
+        let shift = rubyFitted.map { max(0, ceil($0.height - plainFitted.height)) } ?? 0
         let framesetter = CTFramesetterCreateWithAttributedString(string)
         let frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0),
-            CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), nil)
+            CGPath(rect: CGRect(x: 0, y: -shift, width: width, height: height), transform: nil), nil)
         CTFrameDraw(frame, bitmap)
         guard let image = bitmap.makeImage() else { return [] }
         // The readings of the whole line, drawn once. Their base glyphs are
