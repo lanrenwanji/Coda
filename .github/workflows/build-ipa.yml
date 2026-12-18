@@ -4,27 +4,20 @@ name: 构建未签名 IPA
 # .ipa，并挂到 Release 里方便下载。上游的 release.yml 依赖签名证书、公证凭据和
 # 上游仓库身份校验，在 fork 里跑不通，所以单独放在这里。
 #
+# 只保留手动触发：macOS 队列里 push 触发的任务很容易排十几分钟后被取消，
+# 手动 Run workflow 反而能很快拿到机器。
+#
 # 镜像用 macos-15：同一个镜像里带了 Xcode 26.3（默认仍是 16.4，必须显式指定），
 # 而 macos-26 在这台账号上长期排不到机器。
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "Sources/**"
-      - "Config/**"
-      - "ios/**"
-      - "Tests/**"
-      - "Package.swift"
-      - "Package.resolved"
-      - ".github/workflows/build-ipa.yml"
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-ipa-${{ github.ref }}
+  group: build-ipa
   cancel-in-progress: true
 
 jobs:
