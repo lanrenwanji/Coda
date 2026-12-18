@@ -1,17 +1,24 @@
 name: 构建未签名 IPA
 
-# 这个工作流只服务二改版：在 GitHub 的 macOS 机器上编译，产出可直接自签安装的
-# 未签名 .ipa，并挂到 Release 里方便下载。上游的 release.yml 依赖签名证书、
-# 公证凭据和上游仓库身份校验，在 fork 里跑不通，因此单独放在这里。
+# 二改版的出包流水线：在 GitHub 的 macOS 机器上编译，产出可直接自签安装的未签名
+# .ipa，并挂到 Release 里方便下载。上游的 release.yml 依赖签名证书、公证凭据和
+# 上游仓库身份校验，在 fork 里跑不通，所以单独放在这里。
+#
+# 镜像用 macos-15：同一个镜像里带了 Xcode 26.3（默认仍是 16.4，必须显式指定），
+# 而 macos-26 在这台账号上长期排不到机器。
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "site/**"
-      - "**/*.md"
+    paths:
+      - "Sources/**"
+      - "Config/**"
+      - "ios/**"
+      - "Tests/**"
+      - "Package.swift"
+      - "Package.resolved"
+      - ".github/workflows/build-ipa.yml"
 
 permissions:
   contents: write
@@ -22,8 +29,7 @@ concurrency:
 
 jobs:
   ios:
-    # 上游用 Xcode 26.x 构建：iOS 26 的 glassEffect 等 API 只有这个 SDK 提供。
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -72,6 +78,8 @@ jobs:
           set -euo pipefail
           APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/CodaIOS.app"
           test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist" || true
           mkdir -p "$RUNNER_TEMP/payload/Payload" dist
           cp -R "$APP" "$RUNNER_TEMP/payload/Payload/"
           (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/dist/Coda-$VERSION-$BUILD_NUMBER-unsigned.ipa" Payload)
@@ -81,7 +89,7 @@ jobs:
         with:
           name: ipa-${{ github.run_number }}
           path: dist/*.ipa
-          retention-days: 14
+          retention-days: 30
 
       - name: 发布到 Release
         env:
@@ -90,5 +98,5 @@ jobs:
           set -euo pipefail
           TAG="build-${{ github.run_number }}"
           gh release create "$TAG" dist/*.ipa \
-            --title "二改构建 $VERSION ($BUILD_NUMBER)" \
+            --title "Coda 二改 $VERSION ($BUILD_NUMBER)" \
             --notes "由 GitHub Actions 自动编译的未签名 IPA，需自行签名后安装。"
