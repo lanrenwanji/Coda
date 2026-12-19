@@ -294,13 +294,13 @@ final class NowPlayingManager {
 
         let artworkID: String
         if let videoURL {
-            artworkID = "lyra.motion.safe3x4v2." + videoURL.deletingPathExtension().lastPathComponent
+            artworkID = "lyra.motion.safe3x4v3.full." + videoURL.deletingPathExtension().lastPathComponent
         } else {
-            artworkID = "lyra.static.safe3x4v2." + String(track.id)
+            artworkID = "lyra.static.safe3x4v3.full." + String(track.id)
         }
 
-        // 二改：锁屏全屏封面由系统把 3:4 素材按屏幕比例铺满，左右会裁掉约 19%。
-        // 完整封面必须放进 3:4 画布中央的安全区，剩余部分用同一张封面模糊铺底。
+        // 二改：锁屏全屏封面要全屏显示——封面短边占满屏幕宽度，上下用模糊背景补满。
+        // 3:4 画布内完整封面按画布宽度 100% 居中，不再缩进安全区。
         let safeWidthFraction = Self.artworkSafeWidthFraction()
         let artwork = MPMediaItemAnimatedArtwork(
             artworkID: artworkID,
@@ -323,17 +323,9 @@ final class NowPlayingManager {
             : "已启用锁屏全屏动态封面（3:4 安全居中）: \(videoURL!.lastPathComponent)")
     }
 
-    /// 3:4 素材在锁屏全屏铺满时，屏幕可见宽度占 3:4 画布宽度的比例（留 5% 安全边）。
+    /// 锁屏全屏封面改为封面铺满屏幕宽度（短边占满屏幕），上下剩余区域由模糊背景补满。
     private static func artworkSafeWidthFraction() -> CGFloat {
-        let screen = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first?.screen
-        let bounds = screen?.bounds ?? CGRect(x: 0, y: 0, width: 393, height: 852)
-        let short = min(bounds.width, bounds.height)
-        let long = max(bounds.width, bounds.height)
-        guard long > 0 else { return 0.585 }
-        let visibleFraction = min(1, (short / long) / 0.75)
-        return max(0.56, min(1.0, visibleFraction * 0.95))
+        1.0
     }
 
     /// 动态封面的首帧（3:4 安全居中，与视频画面一致）。

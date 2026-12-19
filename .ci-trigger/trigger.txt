@@ -1,1 +1,1 @@
-2026-12-19 beta8 qq-original-gl-lyric-shader
+2026-12-19 beta9 lockscreen-fullscreen-cover-fill-width

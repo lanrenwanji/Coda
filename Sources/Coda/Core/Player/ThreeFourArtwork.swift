@@ -3,8 +3,7 @@ import CoreImage
 import UIKit
 
 /// iOS 26 锁屏全屏封面使用的 3:4 素材排版。
-/// 系统会把 3:4 素材按手机锁屏比例铺满并裁掉左右两侧，因此完整封面
-/// 必须放进画布中央安全区，画布其余区域用同一封面的模糊放大图铺底。
+/// 封面按画布宽度铺满（短边占满屏幕），上下剩余区域用同一封面的模糊放大图铺底补成全屏。
 enum ThreeFourArtwork {
     static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 

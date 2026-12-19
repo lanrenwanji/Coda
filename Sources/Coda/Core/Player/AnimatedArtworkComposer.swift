@@ -13,7 +13,7 @@ actor AnimatedArtworkComposer {
 
     func video(for sourceURL: URL, safeWidthFraction: CGFloat) async -> URL? {
         let fractionKey = Int((max(0.1, min(1, safeWidthFraction)) * 1000).rounded())
-        let directory = CodaPaths.motionCovers.appendingPathComponent("three-by-four-v2", isDirectory: true)
+        let directory = CodaPaths.motionCovers.appendingPathComponent("three-by-four-v3", isDirectory: true)
         let base = sourceURL.deletingPathExtension().lastPathComponent
         let destination = directory.appendingPathComponent("\(base)-3x4-\(fractionKey).mp4")
         if FileManager.default.fileExists(atPath: destination.path) {
