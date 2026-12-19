@@ -349,11 +349,15 @@ public final class LyraLiveActivityController {
         for (index, line) in lines.enumerated() where line.time <= time + 0.15 {
             active = index
         }
-        // Widget 只展示当前这一句歌词；只传 1 行可显著减小 ContentState，
-        // 避免带封面/歌词的更新超过实时活动体积预算而在后台被系统丢弃。
-        let text = lines[active].text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return ([], 0, 0) }
-        return ([text], 0, 0)
+        // 二改：锁屏卡片显示「上一句 / 当前句 / 下一句」三行歌词，
+        // 只传这 3 行，ContentState 体积仍然很小，不触发实时活动体积上限。
+        let lower = max(0, active - 1)
+        let upper = min(lines.count - 1, active + 1)
+        let texts = (lower...upper).map {
+            lines[$0].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard texts.indices.contains(active - lower), !texts[active - lower].isEmpty else { return ([], 0, 0) }
+        return (texts, 0, active - lower)
     }
 
     // MARK: - Artwork

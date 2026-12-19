@@ -79,35 +79,71 @@ struct LyraLiveActivityWidget: Widget {
 struct LyraLockScreenCard: View {
     let state: LyraActivityAttributes.ContentState
 
-    private var activeLyric: String? {
+    private var visibleLyrics: [String] {
         guard state.showLyrics,
               state.lyricActive >= 0,
-              state.lyricActive < state.lyricTexts.count else { return nil }
-        let line = state.lyricTexts[state.lyricActive].trimmingCharacters(in: .whitespacesAndNewlines)
-        return line.isEmpty ? nil : line
+              state.lyricActive < state.lyricTexts.count else { return [] }
+        return state.lyricTexts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    private var activeLyric: String? {
+        let lines = visibleLyrics
+        guard lines.indices.contains(state.lyricActive), !lines[state.lyricActive].isEmpty else { return nil }
+        return lines[state.lyricActive]
+    }
+
+    private var previousLyric: String? {
+        let lines = visibleLyrics
+        guard state.lyricActive - 1 >= 0, lines.indices.contains(state.lyricActive - 1) else { return nil }
+        return lines[state.lyricActive - 1].isEmpty ? nil : lines[state.lyricActive - 1]
+    }
+
+    private var nextLyric: String? {
+        let lines = visibleLyrics
+        guard lines.indices.contains(state.lyricActive + 1) else { return nil }
+        return lines[state.lyricActive + 1].isEmpty ? nil : lines[state.lyricActive + 1]
     }
 
     var body: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 6) {
             if let lyric = activeLyric {
-                HStack(spacing: 6) {
-                    Spacer(minLength: 0)
-                    Text(lyric)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                    LyraEqualizer(
-                        levels: state.waveLevels,
-                        phase: state.wavePhase,
-                        isPlaying: state.isPlaying
-                    )
-                    .frame(width: 16, height: 14)
-                    Spacer(minLength: 0)
+                // 二改：与播放页同步的三行歌词（上一句 / 当前句 / 下一句）。
+                VStack(spacing: 2) {
+                    if let previous = previousLyric {
+                        Text(previous)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(0.42))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 0)
+                        Text(lyric)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                        LyraEqualizer(
+                            levels: state.waveLevels,
+                            phase: state.wavePhase,
+                            isPlaying: state.isPlaying
+                        )
+                        .frame(width: 16, height: 14)
+                        Spacer(minLength: 0)
+                    }
+                    if let next = nextLyric {
+                        Text(next)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(0.42))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
                 }
                 Text("\(state.title) · \(state.subtitle)")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.78))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
             } else {
@@ -127,7 +163,7 @@ struct LyraLockScreenCard: View {
             LyraControls(state: state, compact: false)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
     }
 }
