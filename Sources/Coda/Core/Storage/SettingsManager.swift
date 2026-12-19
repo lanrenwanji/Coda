@@ -206,16 +206,19 @@ enum PlaybackQualityLevel: String, CaseIterable, Identifiable, Sendable {
 /// 二改：播放页歌词样式（QQ 音乐「深色轻盈 / 浅色轻盈」/ 网易云「流光渐变」/ 经典纯白逐字）。
 enum LyraLyricStyle: String, CaseIterable, Identifiable {
     case qqDark = "qqDark"
+    /// 旧版本保存的「浅色轻盈」，仅用于迁移到统一的「轻盈」，不再出现在设置列表。
     case qqLight = "qqLight"
     case aurora
     case classic
 
     var id: String { rawValue }
 
+    /// 二改：只保留一个「轻盈」，不再区分深色/浅色。
+    static var allCases: [LyraLyricStyle] { [.qqDark, .aurora, .classic] }
+
     var displayName: String {
         switch self {
-        case .qqDark: return "深色轻盈"
-        case .qqLight: return "浅色轻盈"
+        case .qqDark, .qqLight: return "轻盈"
         case .aurora: return "流光渐变"
         case .classic: return "经典"
         }
@@ -639,9 +642,10 @@ final class SettingsManager: ObservableObject {
         bottomBarStyle = defaults.string(forKey: Keys.lyraBottomBarStyle).flatMap(LyraBottomBarStyle.init) ?? .original
         let storedLyricStyle = defaults.string(forKey: Keys.lyraLyricStyle)
         if let parsed = storedLyricStyle.flatMap(LyraLyricStyle.init) {
-            lyricStyle = parsed
+            // 浅色轻盈已合并到统一的「轻盈」。
+            lyricStyle = parsed == .qqLight ? .qqDark : parsed
         } else if storedLyricStyle == "qq" {
-            // 旧版本保存的「QQ音乐」迁移到「深色轻盈」。
+            // 旧版本保存的「QQ音乐」迁移到「轻盈」。
             lyricStyle = .qqDark
         } else {
             lyricStyle = .qqDark
