@@ -1,6 +1,9 @@
 import CoreText
 import QuartzCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Draws cached Core Text glyphs at display cadence. Reveal, glow, lift and
 /// long-note emphasis never change the SwiftUI row's geometry.
@@ -14,6 +17,9 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
     var rounded: Bool = false
     /// 二改：流光渐变歌词（纯白字形外再按当前时间铺流动渐变）。
     var aurora: Bool = false
+    /// 二改：QQ 音乐歌词效果（封面主色渐变点亮已唱部分）。
+    var qq: Bool = false
+    var qqTint: Color? = nil
     /// Bumped by seeks and resyncs: forces one full redraw at the new time.
     /// Recreating the view instead would leave the line blank until it draws.
     var revision: UInt = 0
@@ -26,14 +32,14 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
         let view = KaraokeLineView()
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded, aurora: aurora,
-                    revision: revision, playing: playing)
+                    qq: qq, qqTint: qqTint, revision: revision, playing: playing)
         return view
     }
 
     func updateNSView(_ view: KaraokeLineView, context: Context) {
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded, aurora: aurora,
-                    revision: revision, playing: playing)
+                    qq: qq, qqTint: qqTint, revision: revision, playing: playing)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: KaraokeLineView, context: Context) -> CGSize? {
@@ -46,14 +52,14 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
         let view = KaraokeLineView()
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded, aurora: aurora,
-                    revision: revision, playing: playing)
+                    qq: qq, qqTint: qqTint, revision: revision, playing: playing)
         return view
     }
 
     func updateUIView(_ view: KaraokeLineView, context: Context) {
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded, aurora: aurora,
-                    revision: revision, playing: playing)
+                    qq: qq, qqTint: qqTint, revision: revision, playing: playing)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: KaraokeLineView, context: Context) -> CGSize? {
@@ -82,6 +88,8 @@ private struct KaraokeLineContent {
         let alignment: NSTextAlignment
         let rounded: Bool
         let aurora: Bool
+        let qq: Bool
+        let tint: LyricTintRGB?
         let furigana: Bool
     }
 
@@ -89,9 +97,11 @@ private struct KaraokeLineContent {
     @discardableResult
     mutating func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                          weight: Font.Weight, color: PlatformColor,
-                         alignment: NSTextAlignment, rounded: Bool, aurora: Bool) -> Bool {
+                         alignment: NSTextAlignment, rounded: Bool, aurora: Bool,
+                         qq: Bool, qqTint: Color?) -> Bool {
         let next = Inputs(line: line, words: words, size: size, weight: weight, color: color,
                           alignment: alignment, rounded: rounded, aurora: aurora,
+                          qq: qq, tint: Self.tintRGB(qqTint),
                           furigana: SettingsManager.shared.lyricsAnnotation == .furigana)
         guard next != inputs else { return false }
         inputs = next
@@ -104,8 +114,23 @@ private struct KaraokeLineContent {
             alignment: alignment,
             rounded: rounded
         )
-        renderer.update(line: line, words: words, segments: Self.segments(for: line), style: style, aurora: aurora)
+        renderer.update(line: line, words: words, segments: Self.segments(for: line), style: style,
+                        aurora: aurora, qq: qq, qqTint: next.tint)
         return true
+    }
+
+    /// 把 SwiftUI 颜色解析成深色模式下的 sRGB 分量，供 QQ 音乐渐变使用。
+    private static func tintRGB(_ color: Color?) -> LyricTintRGB? {
+        guard let color else { return nil }
+        let platform = PlatformColor(color)
+        #if os(iOS)
+        let cg = platform.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).cgColor
+        #else
+        let cg = platform.usingColorSpace(.sRGB)?.cgColor ?? platform.cgColor
+        #endif
+        let rgb = cg.converted(to: CGColorSpaceCreateDeviceRGB(), intent: .defaultIntent, options: nil) ?? cg
+        guard let comps = rgb.components, comps.count >= 3 else { return nil }
+        return LyricTintRGB(r: comps[0], g: comps[1], b: comps[2])
     }
 
     mutating func draw(in bounds: CGRect, context: CGContext, at time: TimeInterval, scale: CGFloat) {
@@ -236,10 +261,11 @@ final class KaraokeLineView: NSView {
 
     func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                 weight: Font.Weight, color: Color, alignment: NSTextAlignment,
-                rounded: Bool, aurora: Bool, revision: UInt, playing: Bool) {
+                rounded: Bool, aurora: Bool, qq: Bool, qqTint: Color?, revision: UInt, playing: Bool) {
         let typesettingChanged = content.update(
             line: line, words: words, size: size, weight: weight,
-            color: PlatformColor(color), alignment: alignment, rounded: rounded, aurora: aurora)
+            color: PlatformColor(color), alignment: alignment, rounded: rounded, aurora: aurora,
+            qq: qq, qqTint: qqTint)
         let playingChanged = playing != self.playing
         let revisionChanged = revision != self.revision
         self.revision = revision
@@ -371,10 +397,11 @@ final class KaraokeLineView: UIView {
 
     func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                 weight: Font.Weight, color: Color, alignment: NSTextAlignment,
-                rounded: Bool, aurora: Bool, revision: UInt, playing: Bool) {
+                rounded: Bool, aurora: Bool, qq: Bool, qqTint: Color?, revision: UInt, playing: Bool) {
         let typesettingChanged = content.update(
             line: line, words: words, size: size, weight: weight,
-            color: PlatformColor(color), alignment: alignment, rounded: rounded, aurora: aurora)
+            color: PlatformColor(color), alignment: alignment, rounded: rounded, aurora: aurora,
+            qq: qq, qqTint: qqTint)
         let playingChanged = playing != self.playing
         let revisionChanged = revision != self.revision
         self.revision = revision

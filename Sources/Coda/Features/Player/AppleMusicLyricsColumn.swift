@@ -47,10 +47,13 @@ extension EnvironmentValues {
 /// view still owns browsing, hit testing and accessibility.
 struct AppleMusicLyricsColumn: View {
     let lyrics: ParsedLyrics
+    /// 二改：QQ 音乐歌词效果用封面主色作为已唱部分的渐变基色。
+    var artworkTint: Color? = nil
 
     /// Only tap-to-seek needs the player. Observing it would re-run this body
     /// (and diff every row) on unrelated updates such as volume or buffering.
     private var player: PlayerService { .shared }
+    @EnvironmentObject private var settings: SettingsManager
     @ObservedObject private var cursor = PlayerService.shared.lyricsCursor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nowPlayingLyricsPresented) private var isPresented
@@ -128,7 +131,9 @@ struct AppleMusicLyricsColumn: View {
                                 isBrowsing: isUserScrolling,
                                 isSeekTarget: seekFeedback?.index == index,
                                 fontSize: fontSize,
-                                viewportHeight: viewport.size.height
+                                viewportHeight: viewport.size.height,
+                                qq: settings.lyricStyle == .qq,
+                                qqTint: artworkTint
                             ) {
                                 seekFeedback = LyricSeekFeedback(
                                     index: index, revision: cursor.seekRevision &+ 1
@@ -810,6 +815,8 @@ private struct AppleMusicLyricRow: View, Equatable {
     let isSeekTarget: Bool
     let fontSize: CGFloat
     let viewportHeight: CGFloat
+    let qq: Bool
+    let qqTint: Color?
     let seek: () -> Void
 
     @EnvironmentObject private var settings: SettingsManager
@@ -822,6 +829,7 @@ private struct AppleMusicLyricRow: View, Equatable {
             && lhs.visualDistance == rhs.visualDistance && lhs.isBrowsing == rhs.isBrowsing
             && lhs.isSeekTarget == rhs.isSeekTarget && lhs.fontSize == rhs.fontSize
             && lhs.viewportHeight == rhs.viewportHeight
+            && lhs.qq == rhs.qq && lhs.qqTint == rhs.qqTint
     }
 
     // Both blur and opacity have reached their limits by six rows away.
@@ -830,7 +838,17 @@ private struct AppleMusicLyricRow: View, Equatable {
     private var opacity: Double {
         if isActive || isSeekTarget { return 1 }
         if isBrowsing || contrast == .increased { return 0.72 }
+        if qq {
+            return distance < 0 ? 0.20 : max(0.20, 0.48 - Double(abs(distance)) * 0.045)
+        }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
+    }
+
+    /// 二改：QQ 音乐风格当前行明显放大，其余行更小。
+    private var rowScale: CGFloat {
+        if isActive { return qq ? 1.12 : 1 }
+        if isBrowsing || isSeekTarget { return 1 }
+        return qq ? 0.90 : 0.98
     }
 
     private var blur: CGFloat {
@@ -878,7 +896,8 @@ private struct AppleMusicLyricRow: View, Equatable {
                     line: background.line(id: line.id, time: line.time), isActive: isActive,
                     size: fontSize * 0.62, weight: .semibold,
                     verbatim: settings.verbatimLyrics, inactiveOpacity: 1,
-                    aurora: settings.lyricStyle == .aurora
+                    aurora: settings.lyricStyle == .aurora,
+                    qq: qq, qqTint: qqTint
                 )
                 .opacity(0.78)
                 if settings.showLyricsTranslation, let translation = background.translation {
@@ -901,7 +920,8 @@ private struct AppleMusicLyricRow: View, Equatable {
                 LyricMainText(
                     line: line, isActive: isActive, size: fontSize, weight: .bold,
                     verbatim: settings.verbatimLyrics, inactiveOpacity: 1,
-                    aurora: settings.lyricStyle == .aurora
+                    aurora: settings.lyricStyle == .aurora,
+                    qq: qq, qqTint: qqTint
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
@@ -917,11 +937,12 @@ private struct AppleMusicLyricRow: View, Equatable {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(opacity)
-            .scaleEffect(isActive || isBrowsing || isSeekTarget ? 1 : 0.98, anchor: .leading)
+            .scaleEffect(rowScale, anchor: .leading)
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84), value: rowScale)
             // A transparent shadow still costs an offscreen pass per visible row.
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
-            .shadow(color: .white.opacity(glows ? 0.14 : 0), radius: glows ? 12 : 0)
+            .shadow(color: .white.opacity(glows ? (qq ? 0.18 : 0.14) : 0), radius: glows ? (qq ? 14 : 12) : 0)
             .animation(reduceMotion ? nil : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
                        value: opacity)
             .blur(radius: blur)

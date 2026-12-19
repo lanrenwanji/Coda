@@ -203,8 +203,9 @@ enum PlaybackQualityLevel: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// 二改：底栏样式（对应 CodaTweak 的原始版本 / 滚动收缩 / Safari 风格）。
-/// 二改：播放页歌词样式（网易云「流光渐变」/ 经典纯白逐字）。
+/// 二改：播放页歌词样式（QQ 音乐 / 网易云「流光渐变」/ 经典纯白逐字）。
 enum LyraLyricStyle: String, CaseIterable, Identifiable {
+    case qq
     case aurora
     case classic
 
@@ -212,6 +213,7 @@ enum LyraLyricStyle: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
+        case .qq: return "QQ音乐"
         case .aurora: return "流光渐变"
         case .classic: return "经典"
         }
@@ -263,6 +265,7 @@ final class SettingsManager: ObservableObject {
         static let desktopLyrics = "settings.showDesktopLyrics"
         static let lyraBottomBarStyle = "settings.lyraBottomBarStyle"
         static let lyraLyricStyle = "settings.lyraLyricStyle"
+        static let lyraQQDefault = "settings.lyraQQDefault"
         static let liveActivityEnabled = "settings.liveActivityEnabled"
         static let lockScreenLyricsEnabled = "settings.lockScreenLyricsEnabled"
         static let automix = "settings.automixEnabled"
@@ -604,7 +607,15 @@ final class SettingsManager: ObservableObject {
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         bottomBarStyle = defaults.string(forKey: Keys.lyraBottomBarStyle).flatMap(LyraBottomBarStyle.init) ?? .original
-        lyricStyle = defaults.string(forKey: Keys.lyraLyricStyle).flatMap(LyraLyricStyle.init) ?? .aurora
+        lyricStyle = defaults.string(forKey: Keys.lyraLyricStyle).flatMap(LyraLyricStyle.init) ?? .qq
+        // 1.3.4：首次升级默认切到 QQ 音乐歌词效果；用户之后仍可在设置里改回其它样式。
+        if !defaults.bool(forKey: Keys.lyraQQDefault) {
+            if defaults.string(forKey: Keys.lyraLyricStyle) == nil
+                || defaults.string(forKey: Keys.lyraLyricStyle) == LyraLyricStyle.aurora.rawValue {
+                lyricStyle = .qq
+            }
+            defaults.set(true, forKey: Keys.lyraQQDefault)
+        }
         liveActivityEnabled = defaults.object(forKey: Keys.liveActivityEnabled) as? Bool ?? true
         lockScreenLyricsEnabled = defaults.object(forKey: Keys.lockScreenLyricsEnabled) as? Bool ?? true
         automixEnabled = defaults.object(forKey: Keys.automix) as? Bool ?? false

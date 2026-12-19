@@ -1147,15 +1147,6 @@ public struct IOSMainWindow: View {
     }
     #endif
 
-    /// 当前窗口底部安全区高度（iPhone 竖屏为 34pt）。Safari 底栏要贴物理屏幕底，
-    /// 但 ZStack 仍按安全区排版，所以用这个偏移把底栏向下压回安全区。
-    private var phoneBottomSafeAreaInset: CGFloat {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .first(where: { $0.isKeyWindow })?.safeAreaInsets.bottom ?? 0
-    }
-
     private var customTabInterface: some View {
         ZStack(alignment: .bottom) {
             GeometryReader { proxy in
@@ -1172,12 +1163,18 @@ public struct IOSMainWindow: View {
 
             if !isPhoneLandscape {
                 if settings.bottomBarStyle == .safari {
-                    // 二改：Safari 底栏贴屏幕底 28pt（此前 safe area 34pt + 28pt = 62pt 偏高）。
-                    SafariTabBar(selection: tabSelection, onReselect: popToRoot)
-                        .padding(.horizontal, 27)
-                        .padding(.bottom, 28)
-                        .frame(maxWidth: .infinity)
-                        .offset(y: phoneBottomSafeAreaInset)
+                    // 二改：Safari 底栏贴屏幕底 28pt。用忽略安全区的全屏透明层承载，
+                    // 底栏落在图层自身边界内，按钮可正常点击（offset 移出父边界会丢触摸）。
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .allowsHitTesting(false)
+                        .overlay(alignment: .bottom) {
+                            SafariTabBar(selection: tabSelection, onReselect: popToRoot)
+                                .padding(.horizontal, 27)
+                                .padding(.bottom, 28)
+                                .frame(maxWidth: .infinity)
+                        }
                 } else {
                     GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
                         .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)

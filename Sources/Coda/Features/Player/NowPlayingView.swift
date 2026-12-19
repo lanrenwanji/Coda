@@ -1354,7 +1354,7 @@ struct NowPlayingView: View {
     @ViewBuilder
     private var lyricsColumn: some View {
         if let lyrics = player.lyrics, !lyrics.isEmpty {
-            AppleMusicLyricsColumn(lyrics: lyrics)
+            AppleMusicLyricsColumn(lyrics: lyrics, artworkTint: colors.primary)
                 .id(player.currentTrack?.id)
         } else if player.lyrics?.isInstrumental == true {
             VStack(spacing: 10) {
@@ -1411,12 +1411,16 @@ struct LyricMainText: View {
     var inactiveOpacity: Double = 0.45
     /// 二改：网易云「流光渐变」歌词。
     var aurora: Bool = false
+    /// 二改：QQ 音乐歌词效果（封面主色渐变 + 放大当前行）。
+    var qq: Bool = false
+    var qqTint: Color? = nil
 
     var body: some View {
         let words = line.words ?? []
         let wordTimed = verbatim && !words.isEmpty
         let auroraActive = isActive && aurora
-        let karaoke = isActive && (wordTimed || auroraActive)
+        let qqActive = isActive && qq
+        let karaoke = isActive && (wordTimed || auroraActive || qqActive)
         // The same static Core Text typesetting owns row geometry in both
         // modes: SwiftUI's Text may wrap elsewhere, so the line would rewrap
         // when it activates. The resting ink also keeps one color; brightening
@@ -1429,7 +1433,8 @@ struct LyricMainText: View {
         .opacity(karaoke ? 0 : 1)
         .overlay(alignment: .topLeading) {
             if karaoke {
-                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight, aurora: auroraActive)
+                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight, aurora: auroraActive,
+                                       qq: qqActive, qqTint: qqTint)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -1463,6 +1468,8 @@ private struct ActiveKaraokeLyricText: View {
     let size: CGFloat
     let weight: Font.Weight
     var aurora: Bool = false
+    var qq: Bool = false
+    var qqTint: Color? = nil
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var cursor = PlayerService.shared.lyricsCursor
     @ObservedObject private var windowVisibility = MainWindowVisibility.shared
@@ -1487,7 +1494,7 @@ private struct ActiveKaraokeLyricText: View {
         // playback tick or re-lays out LazyVStack during a karaoke wipe.
         KaraokeLyricLine(
             line: line, words: words, size: size, weight: weight,
-            aurora: aurora,
+            aurora: aurora, qq: qq, qqTint: qqTint,
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation
         )

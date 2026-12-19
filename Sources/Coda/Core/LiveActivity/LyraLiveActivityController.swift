@@ -73,6 +73,27 @@ public final class LyraLiveActivityController {
                 }
             }
             .store(in: &cancellables)
+        // 歌词加载完成或切到下一句时立刻刷新锁屏歌词卡片。
+        player.$lyrics
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.lastPush = .distantPast
+                    self?.tick()
+                }
+            }
+            .store(in: &cancellables)
+        player.lyricsCursor.$activeIndex
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.lastPush = .distantPast
+                    self?.tick()
+                }
+            }
+            .store(in: &cancellables)
     }
 
     /// 后台切歌后封面下载/系统刷新可能晚 1~3 秒才完成，额外补几次刷新；

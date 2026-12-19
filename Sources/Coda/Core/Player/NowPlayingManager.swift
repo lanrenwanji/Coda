@@ -16,6 +16,7 @@ final class NowPlayingManager {
     private var motionTask: Task<Void, Never>?
     private var playbackStateCancellables: Set<AnyCancellable> = []
     private var info: [String: Any] = [:]
+    private var baseArtist = ""
 
     private init() {}
 
@@ -128,6 +129,24 @@ final class NowPlayingManager {
             }
             .store(in: &playbackStateCancellables)
 
+        // 二改：锁屏播放器卡片歌词——把当前歌词同步到 Now Playing 副标题（artist 字段），
+        // 缺歌词/关闭锁屏歌词时恢复歌手名。
+        player.$lyrics
+            .combineLatest(player.lyricsCursor.$activeIndex)
+            .sink { [weak self] lyrics, index in
+                self?.refreshLockScreenLyric(lyrics: lyrics, activeIndex: index)
+            }
+            .store(in: &playbackStateCancellables)
+        SettingsManager.shared.$lockScreenLyricsEnabled
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.refreshLockScreenLyric(lyrics: self.player?.lyrics,
+                                            activeIndex: self.player?.lyricsCursor.activeIndex)
+            }
+            .store(in: &playbackStateCancellables)
+
         // 二改：动态封面开关变化时立刻重算锁屏全屏动态封面。
         SettingsManager.shared.$motionCoverEnabled
             .removeDuplicates()
@@ -148,7 +167,32 @@ final class NowPlayingManager {
             AccountStore.shared.isLiked(track.id)
     }
 
+    private func refreshLockScreenLyric(lyrics: ParsedLyrics?, activeIndex: Int?) {
+        var lyric = ""
+        if SettingsManager.shared.lockScreenLyricsEnabled,
+           let lyrics, let activeIndex {
+            let lines = lyrics.synchronizedLines
+            if lines.indices.contains(activeIndex) {
+                lyric = lines[activeIndex].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if lyric.isEmpty {
+                    var cursor = activeIndex
+                    while cursor >= 0 {
+                        let candidate = lines[cursor].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !candidate.isEmpty { lyric = candidate; break }
+                        cursor -= 1
+                    }
+                }
+            }
+        }
+        guard !baseArtist.isEmpty || !lyric.isEmpty else { return }
+        let value = lyric.isEmpty ? baseArtist : lyric
+        guard info[MPMediaItemPropertyArtist] as? String != value else { return }
+        info[MPMediaItemPropertyArtist] = value
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
     func updateMetadata(for track: Track, duration: TimeInterval) {
+        baseArtist = track.artistNames
         info = [
             MPMediaItemPropertyTitle: track.name,
             MPMediaItemPropertyArtist: track.artistNames,
@@ -307,6 +351,7 @@ final class NowPlayingManager {
         artworkTask = nil
         motionTask?.cancel()
         motionTask = nil
+        baseArtist = ""
         info = [:]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped

@@ -4,6 +4,13 @@ import SwiftUI
 
 /// Cached strips of the original Core Text layout preserve shaping, wrapping,
 /// emoji and ruby. Only compositing changes at playback cadence; no retypesetting.
+/// QQ 音乐歌词效果用的封面主色（sRGB 0...1）。
+struct LyricTintRGB: Equatable {
+    var r: CGFloat
+    var g: CGFloat
+    var b: CGFloat
+}
+
 @MainActor
 struct KaraokeGlyphRenderer {
     struct Tile {
@@ -84,11 +91,17 @@ struct KaraokeGlyphRenderer {
     private var size: CGFloat = 0
     /// 二改：网易云「流光渐变」歌词开关。
     private var auroraEnabled = false
+    /// 二改：QQ 音乐歌词效果开关与封面主色。
+    private var qqEnabled = false
+    private var qqTint: LyricTintRGB?
 
     mutating func update(line: LyricLine, words: [LyricWord], segments: [RubySegment],
-                         style: RubyAttributedString.Style, aurora: Bool = false) {
-        if auroraEnabled != aurora {
+                         style: RubyAttributedString.Style, aurora: Bool = false,
+                         qq: Bool = false, qqTint: LyricTintRGB? = nil) {
+        if auroraEnabled != aurora || qqEnabled != qq || self.qqTint != qqTint {
             auroraEnabled = aurora
+            qqEnabled = qq
+            self.qqTint = qqTint
             lastPhases = []
         }
         // The tiles are cut per character advance so each glyph can be wiped on
@@ -184,6 +197,7 @@ struct KaraokeGlyphRenderer {
         let reduced = Platform.isReduceMotionEnabled
         let clip = context.boundingBoxOfClipPath
         let auroraGradient = auroraEnabled ? Self.auroraGradient(at: time) : nil
+        let qqGradient = qqEnabled ? Self.qqGradient(tint: qqTint) : nil
         let auroraStart = CGPoint(x: bounds.minX - size * 0.35, y: bounds.midY)
         let auroraEnd = CGPoint(x: bounds.maxX + size * 0.35, y: bounds.midY)
         for tile in tiles where paintedRect(tile).intersects(clip) {
@@ -195,7 +209,7 @@ struct KaraokeGlyphRenderer {
             context.scaleBy(x: scale, y: scale)
             let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height / 2,
                               width: tile.rect.width, height: tile.rect.height)
-            context.setAlpha(0.28)
+            context.setAlpha(qqGradient != nil ? 0.60 : 0.28)
             context.draw(tile.image, in: rect)
             if state.reveal > 0 {
                 let glow = state.glow > 0.004
@@ -229,6 +243,33 @@ struct KaraokeGlyphRenderer {
                     let end = CGPoint(x: (auroraEnd.x - tile.rect.midX) / scale,
                                       y: (auroraEnd.y - tile.rect.midY - lift) / scale)
                     context.drawLinearGradient(auroraGradient, start: start, end: end,
+                        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                    context.setBlendMode(.normal)
+                    context.endTransparencyLayer()
+                } else if let qqGradient {
+                    // 二改：QQ 音乐——未唱部分半透明白字，已唱部分按封面主色渐变点亮。
+                    let layerRect = (glowRect ?? rect).union(rect)
+                    context.beginTransparencyLayer(in: layerRect, auxiliaryInfo: nil)
+                    if let glow, let glowRect {
+                        context.setAlpha(CGFloat(state.glow * 0.75))
+                        context.draw(glow.image, in: glowRect)
+                    }
+                    context.setAlpha(1)
+                    context.draw(tile.image, in: rect)
+                    if state.reveal < 1 {
+                        context.setBlendMode(.destinationIn)
+                        let feather = min(rect.width * 0.45, size * 0.22)
+                        let front = rect.minX - feather + (rect.width + 2 * feather) * state.reveal
+                        context.drawLinearGradient(Self.wipeGradient,
+                            start: CGPoint(x: front - feather, y: 0), end: CGPoint(x: front + feather, y: 0),
+                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                    }
+                    context.setBlendMode(.sourceIn)
+                    let start = CGPoint(x: (auroraStart.x - tile.rect.midX) / scale,
+                                        y: (auroraStart.y - tile.rect.midY - lift) / scale)
+                    let end = CGPoint(x: (auroraEnd.x - tile.rect.midX) / scale,
+                                      y: (auroraEnd.y - tile.rect.midY - lift) / scale)
+                    context.drawLinearGradient(qqGradient, start: start, end: end,
                         options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
                     context.setBlendMode(.normal)
                     context.endTransparencyLayer()
@@ -310,6 +351,39 @@ struct KaraokeGlyphRenderer {
             }
         }
         guard colors.count == locations.count, colors.count > 1 else { return nil }
+        return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
+    }
+
+    /// 二改：QQ 音乐已唱渐变。取封面主色并提亮到可读，灰/黑封面退回避开默认冰蓝。
+    private static func qqGradient(tint: LyricTintRGB?) -> CGGradient? {
+        var core = LyricTintRGB(r: 0.55, g: 0.86, b: 1.0)
+        if let tint {
+            let maxC = max(tint.r, tint.g, tint.b)
+            let minC = min(tint.r, tint.g, tint.b)
+            let saturation = maxC > 0 ? (maxC - minC) / maxC : 0
+            if saturation > 0.12, maxC > 0.05 {
+                core = tint
+                let lum = 0.2126 * core.r + 0.7152 * core.g + 0.0722 * core.b
+                if lum < 0.55 {
+                    let lift = (0.62 - lum) / max(1 - lum, 0.001)
+                    core.r += (1 - core.r) * lift
+                    core.g += (1 - core.g) * lift
+                    core.b += (1 - core.b) * lift
+                }
+            }
+        }
+        func mix(_ amount: CGFloat) -> CGColor? {
+            CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [
+                core.r + (1 - core.r) * amount,
+                core.g + (1 - core.g) * amount,
+                core.b + (1 - core.b) * amount,
+                1,
+            ])
+        }
+        guard let light = mix(0.45), let mid = mix(0.10), let tail = mix(0.28) else { return nil }
+        let space = CGColorSpaceCreateDeviceRGB()
+        let colors: [CGColor] = [light, mid, tail, light]
+        let locations: [CGFloat] = [0, 0.38, 0.72, 1]
         return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
     }
 
