@@ -70,8 +70,7 @@ struct NowPlayingPortraitArtwork: View {
     }
 }
 
-/// 二改 beta16：与锁屏全屏封面一致的播放页封面——aspect-fill 居中铺满整个屏幕，
-/// 不留方角卡片、不缩进、不显示上下模糊横带。
+/// 二改 beta16：锁屏同款全屏封面——aspect-fill 居中铺满整个屏幕。
 struct NowPlayingFullBleedArtwork: View {
     let image: PlatformImage?
 
@@ -91,6 +90,45 @@ struct NowPlayingFullBleedArtwork: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
             .accessibilityHidden(true)
+    }
+}
+
+/// 二改 beta18：播放页封面卡片——完整封面顶对齐展示，屏幕其余区域用同一张
+/// 封面的虚化版本铺满，避免裁掉封面主体。
+struct NowPlayingArtworkCardBackdrop: View {
+    let image: PlatformImage?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            ZStack(alignment: .top) {
+                if let image {
+                    Image(platformImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: size.width, height: size.height)
+                        .scaleEffect(1.12)
+                        .blur(radius: 32)
+                    Color.black.opacity(0.18)
+                    Image(platformImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: size.width, height: size.height, alignment: .top)
+                } else {
+                    LinearGradient(colors: [Color.white.opacity(0.10), Color.black.opacity(0.72)],
+                                   startPoint: .top, endPoint: .bottom)
+                    Image(systemName: "music.note")
+                        .font(.system(size: 64, weight: .light))
+                        .foregroundStyle(.white.opacity(0.28))
+                        .frame(width: size.width, height: size.width)
+                        .frame(width: size.width, height: size.height, alignment: .top)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 
