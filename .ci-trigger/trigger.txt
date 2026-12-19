@@ -1,1 +1,1 @@
-2026-12-19 beta5 full-live-activity-host-port
+2026-12-19 beta6 qq-gl-lyric-engine-exact-port

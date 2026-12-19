@@ -39,69 +39,40 @@ struct KaraokeGlyphRenderer {
             }.max() ?? 0
         }
 
-        /// 二改：QQ 音乐「轻盈」三态——未唱（压暗待唱）、当前字（亮白）、
-        /// 已唱（暖橙）。颜色只在音节边界整字切换，不在一颗字内做扫光。
-        enum QQKind: Int {
-            case unsung = 0
-            case current = 1
-            case sung = 2
+        /// 二改：QQ 音乐 21.x 正式版 GL 歌词引擎（com.lyricengine.ui.gl.k +
+        /// r/z/z.glsl、r/z/y.glsl）。播放页 PlayerMultiLineLyricViewDelegate
+        /// 实际提交给 gl.l 的参数：liftPreludeMs=200、liftMinMs=1000、
+        /// liftDurationFactor=1.4、liftAmount=0.07、playedScale=1.0、
+        /// introMinScaleY=0.9、glowWidth=2.0。
+        var qqWordStart: TimeInterval {
+            timings.map { min($0.startTime, $0.syllableStartTime, $0.wordStartTime) }.min() ?? begin
         }
 
-        /// 二改：QQ 音乐新版歌词视图（LineFeedAnimationLyricView）的实测参数。
-        /// 1) 行动画：每颗字从被激活起用 420ms 的 cubic-bezier(0.3, 0.98, 1, 1)
-        ///    从普通字号过渡到高亮字号（实测终态约 1.06 倍、上浮约 0.03em），
-        ///    不再在音节边界瞬间跳大。
-        /// 2) 整行波纹：行首开始以约 0.078 秒/字向右传播一次纵向压缩回弹，
-        ///    每字从自身激活时刻起 0.86 秒内压到约 76% 再回到 100%，
-        ///    底边基线跟随高亮上浮；覆盖整句（含尚未唱到的字）。
-        func qqState(at time: TimeInterval, reduced: Bool,
-                     waveAnchor: TimeInterval) -> (kind: QQKind, scaleX: CGFloat, scaleY: CGFloat, lift: CGFloat) {
-            let start = timings.map { min($0.startTime, $0.syllableStartTime, $0.wordStartTime) }.min() ?? 0
-            let end = max(timings.map { max($0.endTime, $0.syllableEndTime, $0.wordEndTime) }.max() ?? start, start + 0.08)
-            let kind: QQKind
-            if time < start {
-                kind = .unsung
-            } else if time < end {
-                kind = .current
-            } else {
-                kind = .sung
-            }
-            // 与 QQ 音乐 LineFeedAnimationLyricView 的 mAnimationInterpolator 一致：
-            // PathInterpolatorCompat.create(0.3f, 0.98f, 1.0f, 1.0f)，时长 420ms。
-            let elapsed = time - start
-            let progress: CGFloat
-            if elapsed <= 0 {
-                progress = 0
-            } else if elapsed >= 0.42 {
-                progress = 1
-            } else {
-                progress = CGFloat(Self.qqCurve(elapsed / 0.42))
-            }
-            let baseScale: CGFloat = 1 + 0.06 * progress
-            let lift: CGFloat = 0.03 * progress
-            var waveY: CGFloat = 1
-            if !reduced {
-                let localStart = waveAnchor + Double(order) * 0.078
-                let p = time - localStart
-                if p > 0, p < 0.86 {
-                    let envelope = sin(Double.pi * p / 0.86)
-                    waveY = CGFloat(1 - 0.24 * envelope * envelope)
-                }
-            }
-            return (kind, baseScale, baseScale * waveY, lift)
+        var qqWordEnd: TimeInterval {
+            timings.map { max($0.endTime, $0.syllableEndTime, $0.wordEndTime) }.max() ?? qqWordStart
         }
 
-        /// cubic-bezier(0.3, 0.98, 1, 1)：输入时间进度，输出与 QQ 音乐
-        /// PathInterpolatorCompat 相同的插值进度。
-        private static func qqCurve(_ x: Double) -> Double {
-            let x1 = 0.3, y1 = 0.98, x2 = 1.0, y2 = 1.0
-            var lo = 0.0, hi = 1.0, t = x
-            for _ in 0..<24 {
-                let bx = 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t
-                if bx < x { lo = t } else { hi = t }
-                t = (lo + hi) * 0.5
-            }
-            return 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t
+        /// z.glsl：liftProgress = easeOutCubic(clamp((t - (start - 200ms)) / max(1000ms, duration × 1.4))).
+        func qqLiftProgress(at time: TimeInterval) -> CGFloat {
+            let start = qqWordStart
+            let duration = max(0, qqWordEnd - start)
+            let total = max(1.0, duration * 1.4)
+            let elapsed = time - (start - 0.2)
+            if elapsed <= 0 { return 0 }
+            if elapsed >= total { return 1 }
+            let p = CGFloat(elapsed / total)
+            return 1 - pow(1 - p, 3)
+        }
+
+        /// y.glsl computeHighlightMaskAt：按字内 X 进度硬切已唱/未唱；
+        /// nextSentenceStartTimeMs - t <= 100ms 时 QQ 会把整句进度直接置 1。
+        func qqPlayProgress(at time: TimeInterval, nextLineStart: TimeInterval?) -> CGFloat {
+            let start = qqWordStart
+            let end = qqWordEnd
+            if let nextLineStart, nextLineStart - time <= 0.1 { return 1 }
+            if time <= start { return 0 }
+            if time >= end { return 1 }
+            return CGFloat((time - start) / max(0.001, end - start))
         }
 
         func phase(at time: TimeInterval, reduced: Bool) -> KaraokeGlyphVisualState.State {
@@ -165,6 +136,23 @@ struct KaraokeGlyphRenderer {
     private var qqEnabled = false
     private var qqLightEnabled = false
     private var qqTint: LyricTintRGB?
+    private struct QQRow {
+        let tiles: [Tile]
+        let bounds: CGRect
+        let start: TimeInterval
+        let end: TimeInterval
+        let animDuration: TimeInterval
+        let animOffset: TimeInterval
+    }
+
+    /// 二改：QQ GL 歌词整行动画所需的几何与时间参数。
+    private var qqNextLineStart: TimeInterval?
+    private var qqRows: [QQRow] = []
+    private var qqLineBounds: CGRect = .null
+    private var qqLineHeight: CGFloat = 0
+    private var qqLineStart: TimeInterval = 0
+    private var qqLineEnd: TimeInterval = 0
+    private var qqLineAnimDuration: TimeInterval = 0.4
 
     mutating func update(line: LyricLine, words: [LyricWord], segments: [RubySegment],
                          style: RubyAttributedString.Style, aurora: Bool = false,
@@ -177,6 +165,9 @@ struct KaraokeGlyphRenderer {
             self.qqTint = qqTint
             lastPhases = []
         }
+        qqNextLineStart = qqEndTime
+        qqRows = []
+        qqLineBounds = .null
         // The tiles are cut per character advance so each glyph can be wiped on
         // its own. A reading wider than its base overhangs that advance and
         // used to be clipped by the cut (くちびる over 唇 lost its く), so the
@@ -251,12 +242,15 @@ struct KaraokeGlyphRenderer {
             return cachedBounds.insetBy(dx: -size, dy: -size).integral
         }
         let reduced = Platform.isReduceMotionEnabled
+        // 二改：QQ GL 歌词的球体扫过、逐字抬升和硬切高亮都由本行连续驱动，活动期间整行重绘。
+        if qqEnabled {
+            guard !tiles.isEmpty else { return nil }
+            let line = qqLineBounds.isNull ? cachedBounds : qqLineBounds
+            let end = max(qqLineEnd + 1.5, qqLineStart + (reduced ? 0 : qqLineAnimDuration + 0.2))
+            guard time >= qqLineStart - 0.05, time <= end else { return nil }
+            return line.insetBy(dx: -size * 0.35, dy: -size * 0.35).integral
+        }
         let phases = tiles.map { tile in
-            if qqEnabled {
-                let q = tile.qqState(at: time, reduced: reduced, waveAnchor: qqWaveAnchor)
-                return SIMD4<Int16>([Double(q.kind.rawValue), Double(q.scaleX), Double(q.scaleY), Double(q.lift)]
-                    .map { Int16(($0 * 256).rounded()) })
-            }
             let state = tile.phase(at: time, reduced: reduced)
             return SIMD4<Int16>([state.reveal, state.lift, state.emphasis, state.glow]
                 .map { Int16(($0 * 128).rounded()) })
@@ -286,6 +280,7 @@ struct KaraokeGlyphRenderer {
             cachedScale = tileScale
             lastPhases = []
             tiles = makeTiles(attributed, bounds: bounds, scale: tileScale)
+            computeQQLayout()
         }
         if let rubyOverlay {
             context.draw(rubyOverlay.image, in: rubyOverlay.rect)
@@ -295,20 +290,15 @@ struct KaraokeGlyphRenderer {
             return
         }
         let reduced = Platform.isReduceMotionEnabled
+        if qqEnabled {
+            drawQQLine(context: context, at: time, reduced: reduced)
+            return
+        }
         let clip = context.boundingBoxOfClipPath
         let auroraGradient = auroraEnabled ? Self.auroraGradient(at: time) : nil
-        let qqGradient = qqEnabled ? Self.qqGradient(light: qqLightEnabled, tint: qqTint) : nil
         let auroraStart = CGPoint(x: bounds.minX - size * 0.35, y: bounds.midY)
         let auroraEnd = CGPoint(x: bounds.maxX + size * 0.35, y: bounds.midY)
         for tile in tiles where paintedRect(tile).intersects(clip) {
-            // 二改：QQ 音乐「轻盈」原版效果——整字三色切换 + 整句传播的压扁回弹波纹。
-            if let qqGradient {
-                context.saveGState()
-                drawQQGlyph(tile, context: context, at: time, reduced: reduced,
-                            gradient: qqGradient, tileScale: tileScale)
-                context.restoreGState()
-                continue
-            }
             let state = tile.phase(at: time, reduced: reduced)
             context.saveGState()
             // 其余样式保留原有动效。
@@ -387,58 +377,213 @@ struct KaraokeGlyphRenderer {
         }
     }
 
-    /// 二改：画一颗 QQ「轻盈」字。未唱压暗、当前亮白、已唱暖橙；
-    /// 缩放以字块底部为锚点（对应视频里底边不动的压扁回弹）。
-    private func drawQQGlyph(_ tile: Tile, context: CGContext, at time: TimeInterval,
-                             reduced: Bool, gradient: CGGradient, tileScale: CGFloat) {
-        let q = tile.qqState(at: time, reduced: reduced, waveAnchor: qqWaveAnchor)
-        let lift = q.lift * size
-        #if os(iOS)
-        // iOS 的绘制上下文已翻成 y 向下：字块 maxY 是底边，向上是 -y。
-        context.translateBy(x: tile.rect.midX, y: tile.rect.maxY - lift)
-        context.scaleBy(x: q.scaleX, y: q.scaleY)
-        let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height,
-                          width: tile.rect.width, height: tile.rect.height)
-        #else
-        // macOS 上下文 y 向上：字块 minY 是底边，向上是 +y。
-        context.translateBy(x: tile.rect.midX, y: tile.rect.minY + lift)
-        context.scaleBy(x: q.scaleX, y: q.scaleY)
-        let rect = CGRect(x: -tile.rect.width / 2, y: 0,
-                          width: tile.rect.width, height: tile.rect.height)
-        #endif
-        switch q.kind {
-        case .unsung:
-            context.setAlpha(qqLightEnabled ? 0.34 : 0.36)
-            context.draw(tile.image, in: rect)
-        case .current:
-            // 当前字亮白阶段带 QQ 音乐的柔光：在字后叠一层模糊白色轮廓。
-            if let glow = tile.glow.glow(for: tile, blur: size * 0.22, scale: tileScale) {
-                #if os(iOS)
-                let glowRect = CGRect(
-                    x: glow.rect.minX - tile.rect.minX - tile.rect.width / 2,
-                    y: glow.rect.minY - tile.rect.minY - tile.rect.height,
-                    width: glow.rect.width, height: glow.rect.height)
-                #else
-                let glowRect = CGRect(
-                    x: glow.rect.minX - tile.rect.minX - tile.rect.width / 2,
-                    y: glow.rect.minY - tile.rect.minY,
-                    width: glow.rect.width, height: glow.rect.height)
-                #endif
-                context.setAlpha(0.82)
-                context.draw(glow.image, in: glowRect)
+    /// 二改：完整移植 QQ 音乐 GL 歌词引擎（com.lyricengine.ui.gl.k +
+    /// r/z/z.glsl / r/z/y.glsl）：逐字抬升、行首球体扫过纵向压缩、硬切高亮与发光带。
+    private mutating func computeQQLayout() {
+        guard !tiles.isEmpty else { qqRows = []; qqLineBounds = .null; return }
+        // 自动换行的句子按视觉行分组（GL 帧里的 mainLines）；y 向上，先排上面的行。
+        let sorted = tiles.sorted { $0.rect.minY > $1.rect.minY }
+        var groups: [[Tile]] = []
+        for tile in sorted {
+            if let last = groups.last, let anchor = last.first,
+               abs(anchor.rect.minY - tile.rect.minY) < max(1, anchor.rect.height * 0.15) {
+                groups[groups.count - 1].append(tile)
+            } else {
+                groups.append([tile])
             }
-            context.setAlpha(1)
-            context.draw(tile.image, in: rect)
-        case .sung:
-            context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
-            context.setAlpha(1)
-            context.draw(tile.image, in: rect)
-            context.setBlendMode(.sourceIn)
-            context.drawLinearGradient(gradient,
-                start: CGPoint(x: rect.minX, y: rect.midY), end: CGPoint(x: rect.maxX, y: rect.midY),
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-            context.setBlendMode(.normal)
+        }
+        var rows: [QQRow] = []
+        var offset: TimeInterval = 0
+        var unionRect = CGRect.null
+        for group in groups {
+            guard let first = group.first else { continue }
+            var bounds = first.rect
+            for tile in group.dropFirst() { bounds = bounds.union(tile.rect) }
+            let start = group.map(\.qqWordStart).min() ?? 0
+            let end = group.map(\.qqWordEnd).max() ?? start
+            let duration = end - start
+            let animDuration: TimeInterval
+            if group.count <= 2 || duration < 0.4 {
+                animDuration = max(0.2, duration)
+            } else if duration > 0 {
+                animDuration = max(0.4, min(1.2, duration))
+            } else {
+                animDuration = 0.4
+            }
+            rows.append(QQRow(tiles: group, bounds: bounds, start: start, end: end,
+                              animDuration: animDuration, animOffset: offset))
+            offset += animDuration
+            unionRect = unionRect.union(bounds)
+        }
+        guard !rows.isEmpty, !unionRect.isNull, unionRect.width > 0, unionRect.height > 0 else {
+            qqRows = []
+            qqLineBounds = .null
+            return
+        }
+        qqRows = rows
+        qqLineBounds = unionRect
+        qqLineHeight = rows.first?.bounds.height ?? size
+        qqLineStart = rows.map(\.start).min() ?? 0
+        qqLineEnd = rows.map(\.end).max() ?? qqLineStart
+        qqLineAnimDuration = max(0.2, offset)
+    }
+
+    private func qqBallIntensity(tile: Tile, row: QQRow, at time: TimeInterval) -> CGFloat {
+        guard row.animDuration > 0.001 else { return 0 }
+        let progress = CGFloat((time - qqLineStart - row.animOffset) / row.animDuration)
+        guard progress > 0, progress < 1 else { return 0 }
+        let radius = max(row.bounds.width * 0.5, qqLineHeight * 1.2)
+        guard radius > 0 else { return 0 }
+        let ballX = row.bounds.minX - radius + (row.bounds.width + radius * 2) * progress
+        let dx = tile.rect.midX - ballX
+        let dy = tile.rect.midY - row.bounds.minY
+        let dist = (dx * dx + dy * dy).squareRoot()
+        guard dist < radius else { return 0 }
+        let t = 1 - dist / radius
+        return t * t * (3 - 2 * t)
+    }
+
+    private struct QQColorSet {
+        let highlight: [CGFloat]
+        let glow: [CGFloat]
+        let unsung: [CGFloat]
+    }
+
+    private func qqColorComponents() -> QQColorSet {
+        func clamp(_ v: CGFloat) -> CGFloat { min(1, max(0, v)) }
+        // 参考视频逐帧取色：已唱字是明亮的暖橙（核心接近 #FFA52B）。
+        let r: CGFloat = 0.97, g: CGFloat = 0.62, b: CGFloat = 0.16
+        let luma = 0.299 * r + 0.587 * g + 0.114 * b
+        let target: CGFloat = qqLightEnabled ? 0.48 : 0.70
+        let scale = luma > 0.01 ? target / luma : 1
+        let hr = clamp(r * scale), hg = clamp(g * scale), hb = clamp(b * scale)
+        // QQ gl.l：glowColor 由主题高光色合成；这里用高亮色向暖白提亮。
+        let glow: [CGFloat] = [
+            clamp(hr + (1 - hr) * 0.42), clamp(hg + (1 - hg) * 0.42),
+            clamp(hb + (1 - hb) * 0.42), 1,
+        ]
+        // QQ 播放页 defaultColor 的 alpha = 178 / 255 ≈ 0.698。
+        let unsung: [CGFloat] = qqLightEnabled
+            ? [0.07, 0.11, 0.17, 0.698]
+            : [1, 1, 1, 0.698]
+        return QQColorSet(highlight: [hr, hg, hb, 1], glow: glow, unsung: unsung)
+    }
+
+    private static func qqMix(_ a: [CGFloat], _ b: [CGFloat], _ t: CGFloat) -> [CGFloat] {
+        let k = min(1, max(0, t))
+        return zip(a, b).map { pair in pair.0 + (pair.1 - pair.0) * k }
+    }
+
+    private func qqGradient(playedX: CGFloat?, allComplete: Bool, colors: QQColorSet,
+                            minX: CGFloat, maxX: CGFloat) -> CGGradient? {
+        let space = CGColorSpaceCreateDeviceRGB()
+        let width = maxX - minX
+        guard width > 0.001 else { return nil }
+        func cg(_ c: [CGFloat]) -> CGColor? { CGColor(colorSpace: space, components: c) }
+        guard let x = playedX else {
+            let uniform = allComplete ? colors.highlight : colors.unsung
+            guard let c = cg(uniform) else { return nil }
+            return CGGradient(colorsSpace: space, colors: [c, c] as CFArray, locations: [0, 1])
+        }
+        let lineH = max(1, qqLineHeight)
+        // u_GlowWidthUv = glowWidth(2.0) × 行高；发光带 [playedU - 0.82W, playedU + 0.18W]。
+        let glowWidth = lineH * 2.0
+        let glowStart = x - 0.82 * glowWidth
+        let glowEnd = x + 0.18 * glowWidth
+        func color(at px: CGFloat) -> [CGFloat] {
+            if px <= glowStart { return colors.highlight }
+            if px >= glowEnd { return colors.unsung }
+            if px <= x {
+                let t = (px - glowStart) / max(0.001, x - glowStart)
+                let s = t * t * (3 - 2 * t)
+                return Self.qqMix(colors.highlight, colors.glow, s)
+            }
+            let t = (px - x) / max(0.001, glowEnd - x)
+            let s = t * t * (3 - 2 * t)
+            return Self.qqMix(colors.glow, colors.unsung, s)
+        }
+        var xs: [CGFloat] = [minX, min(maxX, glowStart), min(maxX, x), min(maxX, glowEnd), maxX]
+        let steps = 12
+        for i in 1..<steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            xs.append(glowStart + (x - glowStart) * t)
+            xs.append(x + (glowEnd - x) * t)
+        }
+        xs = xs.map { min(maxX, max(minX, $0)) }.sorted()
+        var gcolors: [CGColor] = []
+        var locs: [CGFloat] = []
+        for px in xs {
+            let loc = (px - minX) / width
+            if let last = locs.last, abs(last - loc) < 0.0003 { continue }
+            guard let c = cg(color(at: px)) else { continue }
+            gcolors.append(c)
+            locs.append(loc)
+        }
+        guard gcolors.count >= 2, gcolors.count == locs.count else { return nil }
+        return CGGradient(colorsSpace: space, colors: gcolors as CFArray, locations: locs)
+    }
+
+    /// 二改：按 QQ GL 着色器渲染整行当前句（逐视觉行应用球体压缩与颜色）。
+    private func drawQQLine(context: CGContext, at time: TimeInterval, reduced: Bool) {
+        guard !qqRows.isEmpty else { return }
+        let colors = qqColorComponents()
+        let forceComplete = qqNextLineStart.map { $0 - time <= 0.1 } ?? false
+        for row in qqRows {
+            var allComplete = !row.tiles.isEmpty
+            var partialMax: CGFloat = -1
+            var partialX: CGFloat?
+            var completedMax: CGFloat = -CGFloat.greatestFiniteMagnitude
+            for tile in row.tiles {
+                let p = forceComplete ? 1 : tile.qqPlayProgress(at: time, nextLineStart: qqNextLineStart)
+                if p < 1 { allComplete = false }
+                if p > 0, p < 1 {
+                    let boundary = tile.rect.minX + tile.rect.width * p
+                    if p > partialMax {
+                        partialMax = p
+                        partialX = boundary
+                    }
+                } else if p >= 1 {
+                    completedMax = max(completedMax, tile.rect.maxX)
+                }
+            }
+            let playedX: CGFloat?
+            if allComplete {
+                playedX = nil
+            } else if let partialX {
+                playedX = partialX
+            } else if completedMax > -CGFloat.greatestFiniteMagnitude {
+                playedX = completedMax
+            } else {
+                playedX = nil
+            }
+            let layerBounds = row.bounds.insetBy(dx: -qqLineHeight * 0.3, dy: -qqLineHeight * 0.3)
+            context.saveGState()
+            context.beginTransparencyLayer(in: layerBounds, auxiliaryInfo: nil)
+            for tile in row.tiles {
+                // z.glsl：playedScale = 1.0（播放页实际配置），只需逐字抬升。
+                let lift = reduced ? 0 : qqLineHeight * 0.07 * tile.qqLiftProgress(at: time)
+                // y.glsl：球区纵向压缩到 introMinScaleY = 0.9，以行底为锚点。
+                let intensity = reduced ? 0 : qqBallIntensity(tile: tile, row: row, at: time)
+                let scaleY = 1 - 0.1 * intensity
+                context.saveGState()
+                context.translateBy(x: 0, y: row.bounds.minY)
+                context.scaleBy(x: 1, y: scaleY)
+                context.translateBy(x: 0, y: -row.bounds.minY)
+                context.translateBy(x: 0, y: lift)
+                context.draw(tile.image, in: tile.rect)
+                context.restoreGState()
+            }
+            if let gradient = qqGradient(playedX: playedX, allComplete: allComplete, colors: colors,
+                                         minX: row.bounds.minX, maxX: row.bounds.maxX) {
+                context.setBlendMode(.sourceIn)
+                context.drawLinearGradient(gradient,
+                    start: CGPoint(x: row.bounds.minX, y: row.bounds.midY),
+                    end: CGPoint(x: row.bounds.maxX, y: row.bounds.midY),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                context.setBlendMode(.normal)
+            }
             context.endTransparencyLayer()
+            context.restoreGState()
         }
     }
 
@@ -491,27 +636,7 @@ struct KaraokeGlyphRenderer {
         return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
     }
 
-    /// 二改：QQ 音乐「轻盈」当前行使用跟随专辑封面的强调色渐变。
-    /// 深色：强调色提亮并混入少量白；浅色：强调色加深，保证浅底可读。
-    private static func qqGradient(light: Bool, tint: LyricTintRGB?) -> CGGradient? {
-        let space = CGColorSpaceCreateDeviceRGB()
-        func clamp(_ v: CGFloat) -> CGFloat { min(1, max(0, v)) }
-        // 参考视频逐帧取色：已唱字是明亮的暖橙（核心接近 #FFA52B）。
-        let r: CGFloat = 0.97, g: CGFloat = 0.62, b: CGFloat = 0.16
-        let luma = 0.299 * r + 0.587 * g + 0.114 * b
-        // 原版「轻盈」已唱字是均匀的单一强调色（视频里为暖橙），不是流光彩虹渐变。
-        let target: CGFloat = light ? 0.48 : 0.70
-        let scale = luma > 0.01 ? target / luma : 1
-        let rr = clamp(r * scale), gg = clamp(g * scale), bb = clamp(b * scale)
-        let stops: [(CGFloat, CGFloat, CGFloat)] = [(rr, gg, bb), (rr, gg, bb), (rr, gg, bb), (rr, gg, bb)]
-        let colors = stops.compactMap {
-            CGColor(colorSpace: space, components: [$0.0, $0.1, $0.2, 1])
-        }
-        guard colors.count == 4 else { return nil }
-        let locations: [CGFloat] = [0, 0.40, 0.72, 1]
-        return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
-    }
-
+    
     private static let wipeGradient = CGGradient(
         colorsSpace: CGColorSpaceCreateDeviceGray(),
         colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 1, alpha: 0)] as CFArray,
