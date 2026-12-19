@@ -1163,18 +1163,12 @@ public struct IOSMainWindow: View {
 
             if !isPhoneLandscape {
                 if settings.bottomBarStyle == .safari {
-                    // 二改：Safari 底栏贴屏幕底 28pt。用忽略安全区的全屏透明层承载，
-                    // 底栏落在图层自身边界内，按钮可正常点击（offset 移出父边界会丢触摸）。
-                    Color.clear
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .ignoresSafeArea(.container, edges: .bottom)
-                        .allowsHitTesting(false)
-                        .overlay(alignment: .bottom) {
-                            SafariTabBar(selection: tabSelection, onReselect: popToRoot)
-                                .padding(.horizontal, 27)
-                                .padding(.bottom, 28)
-                                .frame(maxWidth: .infinity)
-                        }
+                    // 二改：恢复 1.3.2 的底栏位置（安全区上方 28pt，距屏幕底约 62pt），
+                    // 留在父视图边界内，按钮正常响应点击。
+                    SafariTabBar(selection: tabSelection, onReselect: popToRoot)
+                        .padding(.horizontal, 27)
+                        .padding(.bottom, 28)
+                        .frame(maxWidth: .infinity)
                 } else {
                     GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
                         .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
