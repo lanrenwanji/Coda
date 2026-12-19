@@ -97,7 +97,8 @@ struct KaraokeGlyphRenderer {
 
     mutating func update(line: LyricLine, words: [LyricWord], segments: [RubySegment],
                          style: RubyAttributedString.Style, aurora: Bool = false,
-                         qq: Bool = false, qqTint: LyricTintRGB? = nil) {
+                         qq: Bool = false, qqTint: LyricTintRGB? = nil,
+                         qqEndTime: TimeInterval? = nil) {
         if auroraEnabled != aurora || qqEnabled != qq || self.qqTint != qqTint {
             auroraEnabled = aurora
             qqEnabled = qq
@@ -133,6 +134,27 @@ struct KaraokeGlyphRenderer {
             timing = Array(source.dropFirst(leading).prefix(line.text.count))
         } else {
             timing = [] // Unmatched source must never illuminate unrelated characters.
+        }
+        // 二改：QQ 音乐效果在只有逐行时间戳（LRC）时，也按本句到下一句的时间
+        // 为每个字合成均匀时间，让整句逐字扫亮而不是整行一次性变色。
+        if timing.isEmpty, qqEnabled, let qqEndTime, qqEndTime > line.time, !line.text.isEmpty {
+            let chars = Array(line.text)
+            let singable = max(1, chars.filter { !$0.isWhitespace }.count)
+            let span = max(0.8, qqEndTime - line.time - 0.22)
+            let per = span / Double(singable)
+            var cursor = line.time
+            var syllables: [LyricSyllable] = []
+            syllables.reserveCapacity(chars.count)
+            for character in chars {
+                let piece = String(character)
+                if character.isWhitespace {
+                    syllables.append(LyricSyllable(text: piece, startTime: cursor, endTime: cursor))
+                } else {
+                    syllables.append(LyricSyllable(text: piece, startTime: cursor, endTime: cursor + per * 0.90))
+                    cursor += per
+                }
+            }
+            timing = TimedLyricTextBuilder.attributes(from: syllables)
         }
         ranges = []
         var location = 0
@@ -209,7 +231,7 @@ struct KaraokeGlyphRenderer {
             context.scaleBy(x: scale, y: scale)
             let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height / 2,
                               width: tile.rect.width, height: tile.rect.height)
-            context.setAlpha(qqGradient != nil ? 0.60 : 0.28)
+            context.setAlpha(qqGradient != nil ? 0.32 : 0.28)
             context.draw(tile.image, in: rect)
             if state.reveal > 0 {
                 let glow = state.glow > 0.004
@@ -247,7 +269,7 @@ struct KaraokeGlyphRenderer {
                     context.setBlendMode(.normal)
                     context.endTransparencyLayer()
                 } else if let qqGradient {
-                    // 二改：QQ 音乐——未唱部分半透明白字，已唱部分按封面主色渐变点亮。
+                    // 二改：QQ 音乐——未唱部分半透明白字，已唱部分高亮渐变扫过。
                     let layerRect = (glowRect ?? rect).union(rect)
                     context.beginTransparencyLayer(in: layerRect, auxiliaryInfo: nil)
                     if let glow, let glowRect {
@@ -380,7 +402,17 @@ struct KaraokeGlyphRenderer {
                 1,
             ])
         }
-        guard let light = mix(0.45), let mid = mix(0.10), let tail = mix(0.28) else { return nil }
+        // 提亮后再把色度拉高，避免深色封面被提亮成灰蓝一片。
+        let lum = 0.2126 * core.r + 0.7152 * core.g + 0.0722 * core.b
+        let boost: CGFloat = 1.55
+        core.r = min(1, max(0, lum + (core.r - lum) * boost))
+        core.g = min(1, max(0, lum + (core.g - lum) * boost))
+        core.b = min(1, max(0, lum + (core.b - lum) * boost))
+        let peak = max(core.r, core.g, core.b, 0.001)
+        core.r = min(1, core.r / peak)
+        core.g = min(1, core.g / peak)
+        core.b = min(1, core.b / peak)
+        guard let light = mix(0.40), let mid = mix(0.06), let tail = mix(0.22) else { return nil }
         let space = CGColorSpaceCreateDeviceRGB()
         let colors: [CGColor] = [light, mid, tail, light]
         let locations: [CGFloat] = [0, 0.38, 0.72, 1]

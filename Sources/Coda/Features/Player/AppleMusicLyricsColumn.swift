@@ -111,6 +111,13 @@ struct AppleMusicLyricsColumn: View {
         }
     }
 
+    /// QQ 音乐样式下，整句歌词按「本句起点 → 下一句起点」均匀推进逐字高亮。
+    private func qqLineEnd(after index: Int, line: LyricLine) -> TimeInterval {
+        let next = index + 1 < lyrics.lines.count ? lyrics.lines[index + 1].time : line.time + 6
+        let clamped = min(max(next, line.time + 1.0), line.time + 10)
+        return clamped
+    }
+
     private func primaryFontSize(width: CGFloat) -> CGFloat {
         // Whole points: a live resize must not retypeset every row each frame.
         min(48, max(36, 36 + (width - 600) * 0.035)).rounded()
@@ -133,7 +140,8 @@ struct AppleMusicLyricsColumn: View {
                                 fontSize: fontSize,
                                 viewportHeight: viewport.size.height,
                                 qq: settings.lyricStyle == .qq,
-                                qqTint: artworkTint
+                                qqTint: artworkTint,
+                                qqEndTime: qqLineEnd(after: index, line: line)
                             ) {
                                 seekFeedback = LyricSeekFeedback(
                                     index: index, revision: cursor.seekRevision &+ 1
@@ -817,6 +825,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     let viewportHeight: CGFloat
     let qq: Bool
     let qqTint: Color?
+    let qqEndTime: TimeInterval?
     let seek: () -> Void
 
     @EnvironmentObject private var settings: SettingsManager
@@ -829,7 +838,7 @@ private struct AppleMusicLyricRow: View, Equatable {
             && lhs.visualDistance == rhs.visualDistance && lhs.isBrowsing == rhs.isBrowsing
             && lhs.isSeekTarget == rhs.isSeekTarget && lhs.fontSize == rhs.fontSize
             && lhs.viewportHeight == rhs.viewportHeight
-            && lhs.qq == rhs.qq && lhs.qqTint == rhs.qqTint
+            && lhs.qq == rhs.qq && lhs.qqTint == rhs.qqTint && lhs.qqEndTime == rhs.qqEndTime
     }
 
     // Both blur and opacity have reached their limits by six rows away.
@@ -897,7 +906,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                     size: fontSize * 0.62, weight: .semibold,
                     verbatim: settings.verbatimLyrics, inactiveOpacity: 1,
                     aurora: settings.lyricStyle == .aurora,
-                    qq: qq, qqTint: qqTint
+                    qq: qq, qqTint: qqTint, qqEndTime: qqEndTime
                 )
                 .opacity(0.78)
                 if settings.showLyricsTranslation, let translation = background.translation {
@@ -921,7 +930,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                     line: line, isActive: isActive, size: fontSize, weight: .bold,
                     verbatim: settings.verbatimLyrics, inactiveOpacity: 1,
                     aurora: settings.lyricStyle == .aurora,
-                    qq: qq, qqTint: qqTint
+                    qq: qq, qqTint: qqTint, qqEndTime: qqEndTime
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)

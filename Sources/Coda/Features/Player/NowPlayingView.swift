@@ -1414,6 +1414,7 @@ struct LyricMainText: View {
     /// 二改：QQ 音乐歌词效果（封面主色渐变 + 放大当前行）。
     var qq: Bool = false
     var qqTint: Color? = nil
+    var qqEndTime: TimeInterval? = nil
 
     var body: some View {
         let words = line.words ?? []
@@ -1434,7 +1435,7 @@ struct LyricMainText: View {
         .overlay(alignment: .topLeading) {
             if karaoke {
                 ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight, aurora: auroraActive,
-                                       qq: qqActive, qqTint: qqTint)
+                                       qq: qqActive, qqTint: qqTint, qqEndTime: qqEndTime)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -1470,6 +1471,7 @@ private struct ActiveKaraokeLyricText: View {
     var aurora: Bool = false
     var qq: Bool = false
     var qqTint: Color? = nil
+    var qqEndTime: TimeInterval? = nil
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var cursor = PlayerService.shared.lyricsCursor
     @ObservedObject private var windowVisibility = MainWindowVisibility.shared
@@ -1494,7 +1496,7 @@ private struct ActiveKaraokeLyricText: View {
         // playback tick or re-lays out LazyVStack during a karaoke wipe.
         KaraokeLyricLine(
             line: line, words: words, size: size, weight: weight,
-            aurora: aurora, qq: qq, qqTint: qqTint,
+            aurora: aurora, qq: qq, qqTint: qqTint, qqEndTime: qqEndTime,
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation
         )
