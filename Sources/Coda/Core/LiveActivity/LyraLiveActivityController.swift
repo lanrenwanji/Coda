@@ -24,6 +24,11 @@ public final class LyraLiveActivityController {
     private var artworkTrackID: Int?
     private var artworkBase64: String?
     private var artworkCache: [Int: String] = [:]
+    private var artworkLoadingTrackID: Int?
+    private var artworkRetryAt: Date = .distantPast
+    private var artworkFailures = 0
+    private var isUpdating = false
+    private var pendingUpdate: (Activity<LyraActivityAttributes>, ActivityContent<LyraActivityAttributes.ContentState>)?
 
     private let keeper = LyraBackgroundKeeper()
 
@@ -150,7 +155,8 @@ public final class LyraLiveActivityController {
 
         let now = Date()
         let elapsed = max(0, player.progress)
-        let interval: TimeInterval = player.isPlaying ? 0.75 : 2.0
+        // 后台更新有频率限制：播放中 1 秒一次足够，避免被系统节流丢更新。
+        let interval: TimeInterval = player.isPlaying ? 1.0 : 3.0
         guard now.timeIntervalSince(lastPush) >= interval else { return }
         lastPush = now
 
@@ -158,7 +164,7 @@ public final class LyraLiveActivityController {
         let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(20))
 
         if let activity {
-            Task { await activity.update(content) }
+            enqueueUpdate(content, to: activity)
         } else {
             let attributes = LyraActivityAttributes(trackID: track.id, trackKey: "\(track.id)")
             do {
@@ -171,8 +177,31 @@ public final class LyraLiveActivityController {
         }
     }
 
+    /// 串行发送更新：活动更新在后台被系统节流时，只保留最新一份，避免旧状态
+    /// 覆盖新封面或排队堆积。
+    private func enqueueUpdate(
+        _ content: ActivityContent<LyraActivityAttributes.ContentState>,
+        to activity: Activity<LyraActivityAttributes>
+    ) {
+        if isUpdating {
+            pendingUpdate = (activity, content)
+            return
+        }
+        isUpdating = true
+        Task { @MainActor [weak self] in
+            await activity.update(content)
+            guard let self else { return }
+            self.isUpdating = false
+            if let pending = self.pendingUpdate {
+                self.pendingUpdate = nil
+                self.enqueueUpdate(pending.1, to: pending.0)
+            }
+        }
+    }
+
     private func endActivityIfNeeded() {
         guard let current = activity else { return }
+        pendingUpdate = nil
         activity = nil
         lastPush = .distantPast
         Task { await current.end(nil, dismissalPolicy: .immediate) }
@@ -228,45 +257,58 @@ public final class LyraLiveActivityController {
         for (index, line) in lines.enumerated() where line.time <= time + 0.15 {
             active = index
         }
-        let start = max(0, active - 1)
-        let end = min(lines.count - 1, active + 1)
-        var texts: [String] = []
-        if start <= end {
-            for index in start...end {
-                texts.append(lines[index].text)
-            }
-        }
-        return (texts, start, active - start)
+        // Widget 只展示当前这一句歌词；只传 1 行可显著减小 ContentState，
+        // 避免带封面/歌词的更新超过实时活动体积预算而在后台被系统丢弃。
+        let text = lines[active].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return ([], 0, 0) }
+        return ([text], 0, 0)
     }
 
     // MARK: - Artwork
 
     private func prepareArtwork(for track: Track) {
-        guard artworkTrackID != track.id else { return }
-        artworkTrackID = track.id
-        artworkBase64 = artworkCache[track.id]
-        let trackID = track.id
+        let now = Date()
+        if artworkTrackID != track.id {
+            artworkTrackID = track.id
+            artworkBase64 = artworkCache[track.id]
+            artworkLoadingTrackID = nil
+            artworkRetryAt = .distantPast
+            artworkFailures = 0
+        }
+        guard artworkBase64 == nil else { return }
+        // 下载中不重复发起；失败后按退避间隔重试（后台网络偶发失败也能补上封面）。
+        guard artworkLoadingTrackID != track.id, now >= artworkRetryAt else { return }
+        guard let pic = track.album.picUrl, !pic.isEmpty,
+              let url = pic.resizedImageURL(300) ?? URL(string: pic) else { return }
 
-        // 静态封面：只用作灵动岛缩略图；锁屏全屏动态封面由系统 Now Playing 的
-        // MPMediaItemAnimatedArtwork（NowPlayingManager）接管。
-        if artworkCache[track.id] == nil,
-           let pic = track.album.picUrl, !pic.isEmpty,
-           let url = pic.resizedImageURL(600) ?? URL(string: pic) {
-            Task { @MainActor in
-                let image = await ImageCache.shared.image(for: url)
-                guard self.artworkTrackID == trackID else { return }
-                guard let image, let encoded = Self.encodedArtwork(image, maxEncodedLength: 2600) else { return }
-                self.artworkCache[trackID] = encoded
-                self.artworkBase64 = encoded
-                self.lastPush = .distantPast
-                self.tick()
+        let trackID = track.id
+        artworkLoadingTrackID = trackID
+
+        // 静态封面只用作灵动岛/锁屏实时活动缩略图；锁屏全屏动态封面由系统
+        // Now Playing 的 MPMediaItemAnimatedArtwork（NowPlayingManager）接管。
+        Task { @MainActor in
+            let image = await ImageCache.shared.image(for: url)
+            guard self.artworkTrackID == trackID else { return }
+            self.artworkLoadingTrackID = nil
+            guard let image, let encoded = Self.encodedArtwork(image, maxEncodedLength: 1800) else {
+                self.artworkFailures += 1
+                self.artworkRetryAt = Date().addingTimeInterval(min(15, 2 * Double(self.artworkFailures)))
+                return
             }
+            self.artworkCache[trackID] = encoded
+            if self.artworkCache.count > 40 {
+                // 简单控制内存上限，保留最近缓存即可。
+                self.artworkCache = [trackID: encoded]
+            }
+            self.artworkBase64 = encoded
+            self.lastPush = .distantPast
+            self.tick()
         }
     }
 
     /// 实时活动 state 有体积预算，方图按尺寸/质量逐级压到给定 base64 长度以内。
     private static func encodedArtwork(_ image: UIImage, maxEncodedLength: Int) -> String? {
-        for side in [176, 152, 128, 104, 80, 64, 48] as [CGFloat] {
+        for side in [160, 140, 120, 104, 96, 80, 64] as [CGFloat] {
             let target = square(image, side: side)
             for quality in [0.55, 0.44, 0.34, 0.26, 0.18, 0.12, 0.08] as [CGFloat] {
                 guard let data = target.jpegData(compressionQuality: quality) else { continue }
