@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVKit
 import ActivityKit
+import Combine
 import CoreFoundation
 import CoreLocation
 import Foundation
@@ -29,6 +30,8 @@ public final class LyraLiveActivityController {
     private var artworkFailures = 0
     private var isUpdating = false
     private var pendingUpdate: (Activity<LyraActivityAttributes>, ActivityContent<LyraActivityAttributes.ContentState>)?
+    private var cancellables: Set<AnyCancellable> = []
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     private let keeper = LyraBackgroundKeeper()
 
@@ -43,8 +46,72 @@ public final class LyraLiveActivityController {
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+        observePlayer()
         RunLog.info(.playback, "Lyra 实时活动控制器已启动")
         tick()
+    }
+
+    /// 切歌/暂停时立刻刷新实时活动，不依赖 0.5 秒轮询；后台切歌也能马上补拉封面。
+    private func observePlayer() {
+        let player = PlayerService.shared
+        player.$currentTrack
+            .map { $0?.id }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.lastPush = .distantPast
+                    self?.tick()
+                    self?.scheduleFollowUpTicks()
+                }
+            }
+            .store(in: &cancellables)
+        player.$isPlaying
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.lastPush = .distantPast
+                    self?.tick()
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    /// 后台切歌后封面下载/系统刷新可能晚 1~3 秒才完成，额外补几次刷新；
+    /// 同时向系统申请一小段后台执行时间，避免 App 刚被唤醒就被挂起。
+    private func scheduleFollowUpTicks() {
+        extendBackgroundExecutionIfNeeded()
+        for delay in [0.4, 1.2, 2.8] as [Double] {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                guard let self else { return }
+                self.lastPush = .distantPast
+                self.tick()
+            }
+        }
+    }
+
+    private func extendBackgroundExecutionIfNeeded() {
+        guard UIApplication.shared.applicationState != .active else { return }
+        guard backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "LyraLiveActivity") { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.backgroundTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(self.backgroundTask)
+                    self.backgroundTask = .invalid
+                }
+            }
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard let self else { return }
+            if self.backgroundTask != .invalid {
+                UIApplication.shared.endBackgroundTask(self.backgroundTask)
+                self.backgroundTask = .invalid
+            }
+        }
     }
 
     public func handleOpenURL(_ url: URL) {
@@ -107,6 +174,7 @@ public final class LyraLiveActivityController {
         }
         lastPush = .distantPast
         tick()
+        scheduleFollowUpTicks()
     }
 
     private func toggleLike() {
