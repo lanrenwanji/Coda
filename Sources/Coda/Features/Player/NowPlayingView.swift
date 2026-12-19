@@ -1409,11 +1409,14 @@ struct LyricMainText: View {
     let weight: Font.Weight
     let verbatim: Bool
     var inactiveOpacity: Double = 0.45
+    /// 二改：网易云「流光渐变」歌词。
+    var aurora: Bool = false
 
     var body: some View {
         let words = line.words ?? []
         let wordTimed = verbatim && !words.isEmpty
-        let karaoke = isActive && wordTimed
+        let auroraActive = isActive && aurora
+        let karaoke = isActive && (wordTimed || auroraActive)
         // The same static Core Text typesetting owns row geometry in both
         // modes: SwiftUI's Text may wrap elsewhere, so the line would rewrap
         // when it activates. The resting ink also keeps one color; brightening
@@ -1426,7 +1429,7 @@ struct LyricMainText: View {
         .opacity(karaoke ? 0 : 1)
         .overlay(alignment: .topLeading) {
             if karaoke {
-                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight)
+                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight, aurora: auroraActive)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -1459,6 +1462,7 @@ private struct ActiveKaraokeLyricText: View {
     let words: [LyricWord]
     let size: CGFloat
     let weight: Font.Weight
+    var aurora: Bool = false
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var cursor = PlayerService.shared.lyricsCursor
     @ObservedObject private var windowVisibility = MainWindowVisibility.shared
@@ -1483,6 +1487,7 @@ private struct ActiveKaraokeLyricText: View {
         // playback tick or re-lays out LazyVStack during a karaoke wipe.
         KaraokeLyricLine(
             line: line, words: words, size: size, weight: weight,
+            aurora: aurora,
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation
         )

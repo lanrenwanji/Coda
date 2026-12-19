@@ -877,7 +877,8 @@ private struct AppleMusicLyricRow: View, Equatable {
                 LyricMainText(
                     line: background.line(id: line.id, time: line.time), isActive: isActive,
                     size: fontSize * 0.62, weight: .semibold,
-                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1
+                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1,
+                    aurora: settings.lyricStyle == .aurora
                 )
                 .opacity(0.78)
                 if settings.showLyricsTranslation, let translation = background.translation {
@@ -899,7 +900,8 @@ private struct AppleMusicLyricRow: View, Equatable {
                 // of changing the font size: wrapping stays stable on line changes.
                 LyricMainText(
                     line: line, isActive: isActive, size: fontSize, weight: .bold,
-                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1
+                    verbatim: settings.verbatimLyrics, inactiveOpacity: 1,
+                    aurora: settings.lyricStyle == .aurora
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)

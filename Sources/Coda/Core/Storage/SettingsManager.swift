@@ -203,6 +203,21 @@ enum PlaybackQualityLevel: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// 二改：底栏样式（对应 CodaTweak 的原始版本 / 滚动收缩 / Safari 风格）。
+/// 二改：播放页歌词样式（网易云「流光渐变」/ 经典纯白逐字）。
+enum LyraLyricStyle: String, CaseIterable, Identifiable {
+    case aurora
+    case classic
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .aurora: return "流光渐变"
+        case .classic: return "经典"
+        }
+    }
+}
+
 enum LyraBottomBarStyle: String, CaseIterable, Identifiable {
     case original
     case scrollCollapse
@@ -247,6 +262,7 @@ final class SettingsManager: ObservableObject {
         static let autoCheckUpdates = "settings.autoCheckUpdates"
         static let desktopLyrics = "settings.showDesktopLyrics"
         static let lyraBottomBarStyle = "settings.lyraBottomBarStyle"
+        static let lyraLyricStyle = "settings.lyraLyricStyle"
         static let liveActivityEnabled = "settings.liveActivityEnabled"
         static let lockScreenLyricsEnabled = "settings.lockScreenLyricsEnabled"
         static let automix = "settings.automixEnabled"
@@ -467,6 +483,11 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("底栏样式", oldValue.rawValue, bottomBarStyle.rawValue); UserDefaults.standard.set(bottomBarStyle.rawValue, forKey: Keys.lyraBottomBarStyle) }
     }
 
+    /// 二改：播放页歌词样式，默认流光渐变。
+    @Published var lyricStyle: LyraLyricStyle {
+        didSet { RunLog.setting("歌词样式", oldValue.rawValue, lyricStyle.rawValue); UserDefaults.standard.set(lyricStyle.rawValue, forKey: Keys.lyraLyricStyle) }
+    }
+
     /// 锁屏 / 灵动岛实时活动总开关。
     @Published var liveActivityEnabled: Bool {
         didSet { RunLog.setting("实时活动", oldValue, liveActivityEnabled); UserDefaults.standard.set(liveActivityEnabled, forKey: Keys.liveActivityEnabled) }
@@ -583,6 +604,7 @@ final class SettingsManager: ObservableObject {
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         bottomBarStyle = defaults.string(forKey: Keys.lyraBottomBarStyle).flatMap(LyraBottomBarStyle.init) ?? .original
+        lyricStyle = defaults.string(forKey: Keys.lyraLyricStyle).flatMap(LyraLyricStyle.init) ?? .aurora
         liveActivityEnabled = defaults.object(forKey: Keys.liveActivityEnabled) as? Bool ?? true
         lockScreenLyricsEnabled = defaults.object(forKey: Keys.lockScreenLyricsEnabled) as? Bool ?? true
         automixEnabled = defaults.object(forKey: Keys.automix) as? Bool ?? false

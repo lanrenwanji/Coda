@@ -198,6 +198,7 @@ private struct GeneralSettingsPage: View {
             Section("外观") {
                 themePicker
             }
+            lyricStyleSection
             Section {
                 Toggle("桌面歌词", isOn: $settings.showDesktopLyrics)
                 if settings.showDesktopLyrics {
@@ -211,6 +212,7 @@ private struct GeneralSettingsPage: View {
         #else
         SettingsPageForm {
             Section { themePicker }
+            lyricStyleSection
             Section {
                 Picker("底栏样式", selection: $settings.bottomBarStyle) {
                     ForEach(LyraBottomBarStyle.allCases) { style in
@@ -258,6 +260,21 @@ private struct GeneralSettingsPage: View {
             ForEach(AppAppearance.allCases) { appearance in
                 Text(appearance.displayName).tag(appearance)
             }
+        }
+    }
+
+    /// 二改：歌词样式（网易云「流光渐变」/ 经典）。
+    private var lyricStyleSection: some View {
+        Section {
+            Picker("歌词样式", selection: $settings.lyricStyle) {
+                ForEach(LyraLyricStyle.allCases) { style in
+                    Text(style.displayName).tag(style)
+                }
+            }
+        } header: {
+            Text("歌词")
+        } footer: {
+            Text("流光渐变：当前歌词带柔和流动的粉紫蓝渐变与高光扫过，已唱部分随逐字进度流光点亮；经典：纯白逐字高亮。")
         }
     }
 

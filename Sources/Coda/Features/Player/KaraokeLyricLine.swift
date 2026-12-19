@@ -12,6 +12,8 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
     var color: Color = .white
     var alignment: NSTextAlignment = .left
     var rounded: Bool = false
+    /// 二改：流光渐变歌词（纯白字形外再按当前时间铺流动渐变）。
+    var aurora: Bool = false
     /// Bumped by seeks and resyncs: forces one full redraw at the new time.
     /// Recreating the view instead would leave the line blank until it draws.
     var revision: UInt = 0
@@ -23,14 +25,14 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
     func makeNSView(context: Context) -> KaraokeLineView {
         let view = KaraokeLineView()
         view.update(line: line, words: words, size: size, weight: weight,
-                    color: color, alignment: alignment, rounded: rounded,
+                    color: color, alignment: alignment, rounded: rounded, aurora: aurora,
                     revision: revision, playing: playing)
         return view
     }
 
     func updateNSView(_ view: KaraokeLineView, context: Context) {
         view.update(line: line, words: words, size: size, weight: weight,
-                    color: color, alignment: alignment, rounded: rounded,
+                    color: color, alignment: alignment, rounded: rounded, aurora: aurora,
                     revision: revision, playing: playing)
     }
 
@@ -43,14 +45,14 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
     func makeUIView(context: Context) -> KaraokeLineView {
         let view = KaraokeLineView()
         view.update(line: line, words: words, size: size, weight: weight,
-                    color: color, alignment: alignment, rounded: rounded,
+                    color: color, alignment: alignment, rounded: rounded, aurora: aurora,
                     revision: revision, playing: playing)
         return view
     }
 
     func updateUIView(_ view: KaraokeLineView, context: Context) {
         view.update(line: line, words: words, size: size, weight: weight,
-                    color: color, alignment: alignment, rounded: rounded,
+                    color: color, alignment: alignment, rounded: rounded, aurora: aurora,
                     revision: revision, playing: playing)
     }
 
@@ -79,6 +81,7 @@ private struct KaraokeLineContent {
         let color: PlatformColor
         let alignment: NSTextAlignment
         let rounded: Bool
+        let aurora: Bool
         let furigana: Bool
     }
 
@@ -86,9 +89,9 @@ private struct KaraokeLineContent {
     @discardableResult
     mutating func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                          weight: Font.Weight, color: PlatformColor,
-                         alignment: NSTextAlignment, rounded: Bool) -> Bool {
+                         alignment: NSTextAlignment, rounded: Bool, aurora: Bool) -> Bool {
         let next = Inputs(line: line, words: words, size: size, weight: weight, color: color,
-                          alignment: alignment, rounded: rounded,
+                          alignment: alignment, rounded: rounded, aurora: aurora,
                           furigana: SettingsManager.shared.lyricsAnnotation == .furigana)
         guard next != inputs else { return false }
         inputs = next
@@ -101,7 +104,7 @@ private struct KaraokeLineContent {
             alignment: alignment,
             rounded: rounded
         )
-        renderer.update(line: line, words: words, segments: Self.segments(for: line), style: style)
+        renderer.update(line: line, words: words, segments: Self.segments(for: line), style: style, aurora: aurora)
         return true
     }
 
@@ -233,10 +236,10 @@ final class KaraokeLineView: NSView {
 
     func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                 weight: Font.Weight, color: Color, alignment: NSTextAlignment,
-                rounded: Bool, revision: UInt, playing: Bool) {
+                rounded: Bool, aurora: Bool, revision: UInt, playing: Bool) {
         let typesettingChanged = content.update(
             line: line, words: words, size: size, weight: weight,
-            color: PlatformColor(color), alignment: alignment, rounded: rounded)
+            color: PlatformColor(color), alignment: alignment, rounded: rounded, aurora: aurora)
         let playingChanged = playing != self.playing
         let revisionChanged = revision != self.revision
         self.revision = revision
@@ -368,10 +371,10 @@ final class KaraokeLineView: UIView {
 
     func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                 weight: Font.Weight, color: Color, alignment: NSTextAlignment,
-                rounded: Bool, revision: UInt, playing: Bool) {
+                rounded: Bool, aurora: Bool, revision: UInt, playing: Bool) {
         let typesettingChanged = content.update(
             line: line, words: words, size: size, weight: weight,
-            color: PlatformColor(color), alignment: alignment, rounded: rounded)
+            color: PlatformColor(color), alignment: alignment, rounded: rounded, aurora: aurora)
         let playingChanged = playing != self.playing
         let revisionChanged = revision != self.revision
         self.revision = revision

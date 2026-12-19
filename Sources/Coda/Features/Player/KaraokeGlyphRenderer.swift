@@ -1,4 +1,5 @@
 import CoreText
+import Foundation
 import SwiftUI
 
 /// Cached strips of the original Core Text layout preserve shaping, wrapping,
@@ -81,9 +82,15 @@ struct KaraokeGlyphRenderer {
     private var timing: [LyricTimingTextAttribute] = []
     private var ranges: [NSRange] = []
     private var size: CGFloat = 0
+    /// 二改：网易云「流光渐变」歌词开关。
+    private var auroraEnabled = false
 
     mutating func update(line: LyricLine, words: [LyricWord], segments: [RubySegment],
-                         style: RubyAttributedString.Style) {
+                         style: RubyAttributedString.Style, aurora: Bool = false) {
+        if auroraEnabled != aurora {
+            auroraEnabled = aurora
+            lastPhases = []
+        }
         // The tiles are cut per character advance so each glyph can be wiped on
         // its own. A reading wider than its base overhangs that advance and
         // used to be clipped by the cut (くちびる over 唇 lost its く), so the
@@ -130,6 +137,11 @@ struct KaraokeGlyphRenderer {
     /// Union of the glyphs whose visible state moved since the last call. Only
     /// these need repainting; nil when the frame would be identical.
     mutating func invalidatedRect(at time: TimeInterval) -> CGRect? {
+        // 流光渐变是持续流动的动画：活动行每帧都需要重绘。
+        if auroraEnabled {
+            guard !tiles.isEmpty else { return nil }
+            return cachedBounds.insetBy(dx: -size, dy: -size).integral
+        }
         let reduced = Platform.isReduceMotionEnabled
         let phases = tiles.map { tile in
             let state = tile.phase(at: time, reduced: reduced)
@@ -171,11 +183,15 @@ struct KaraokeGlyphRenderer {
         }
         let reduced = Platform.isReduceMotionEnabled
         let clip = context.boundingBoxOfClipPath
+        let auroraGradient = auroraEnabled ? Self.auroraGradient(at: time) : nil
+        let auroraStart = CGPoint(x: bounds.minX - size * 0.35, y: bounds.midY)
+        let auroraEnd = CGPoint(x: bounds.maxX + size * 0.35, y: bounds.midY)
         for tile in tiles where paintedRect(tile).intersects(clip) {
             let state = tile.phase(at: time, reduced: reduced)
             context.saveGState()
             let scale = 1 + CGFloat(state.emphasis) * 0.075
-            context.translateBy(x: tile.rect.midX, y: tile.rect.midY + CGFloat(state.lift) * size * 0.065)
+            let lift = CGFloat(state.lift) * size * 0.065
+            context.translateBy(x: tile.rect.midX, y: tile.rect.midY + lift)
             context.scaleBy(x: scale, y: scale)
             let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height / 2,
                               width: tile.rect.width, height: tile.rect.height)
@@ -189,7 +205,34 @@ struct KaraokeGlyphRenderer {
                     CGRect(x: $0.rect.minX - tile.rect.midX, y: $0.rect.minY - tile.rect.midY,
                            width: $0.rect.width, height: $0.rect.height)
                 }
-                if state.reveal >= 1 {
+                if let auroraGradient {
+                    // 二改：流光渐变——字形本身作为蒙版，用沿整行流动的柔和渐变填色。
+                    let layerRect = (glowRect ?? rect).union(rect)
+                    context.beginTransparencyLayer(in: layerRect, auxiliaryInfo: nil)
+                    if let glow, let glowRect {
+                        context.setAlpha(CGFloat(state.glow * 0.65))
+                        context.draw(glow.image, in: glowRect)
+                    }
+                    context.setAlpha(1)
+                    context.draw(tile.image, in: rect)
+                    if state.reveal < 1 {
+                        context.setBlendMode(.destinationIn)
+                        let feather = min(rect.width * 0.45, size * 0.22)
+                        let front = rect.minX - feather + (rect.width + 2 * feather) * state.reveal
+                        context.drawLinearGradient(Self.wipeGradient,
+                            start: CGPoint(x: front - feather, y: 0), end: CGPoint(x: front + feather, y: 0),
+                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                    }
+                    context.setBlendMode(.sourceIn)
+                    let start = CGPoint(x: (auroraStart.x - tile.rect.midX) / scale,
+                                        y: (auroraStart.y - tile.rect.midY - lift) / scale)
+                    let end = CGPoint(x: (auroraEnd.x - tile.rect.midX) / scale,
+                                      y: (auroraEnd.y - tile.rect.midY - lift) / scale)
+                    context.drawLinearGradient(auroraGradient, start: start, end: end,
+                        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                    context.setBlendMode(.normal)
+                    context.endTransparencyLayer()
+                } else if state.reveal >= 1 {
                     if let glow, let glowRect {
                         context.setAlpha(CGFloat(state.glow * 0.65))
                         context.draw(glow.image, in: glowRect)
@@ -219,6 +262,55 @@ struct KaraokeGlyphRenderer {
             }
             context.restoreGState()
         }
+    }
+
+    // MARK: - 二改：流光渐变色板
+
+    private struct AuroraColor {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+    }
+
+    /// 柔和的暖白 / 樱粉 / 薰衣草紫 / 冰蓝 / 暖金 循环色板，在深色背景上保持足够可读性。
+    private static let auroraPalette: [AuroraColor] = [
+        AuroraColor(r: 1.00, g: 1.00, b: 1.00),
+        AuroraColor(r: 1.00, g: 0.86, b: 0.92),
+        AuroraColor(r: 0.87, g: 0.84, b: 1.00),
+        AuroraColor(r: 0.80, g: 0.94, b: 1.00),
+        AuroraColor(r: 1.00, g: 0.97, b: 0.88),
+        AuroraColor(r: 1.00, g: 0.90, b: 0.96),
+    ]
+
+    /// 按播放时间生成沿整行横向缓慢流动的柔和渐变。
+    private static func auroraGradient(at time: TimeInterval) -> CGGradient? {
+        let palette = auroraPalette
+        let count = palette.count
+        let phase = (time * 0.14).truncatingRemainder(dividingBy: 1)
+        let steps = 12
+        let space = CGColorSpaceCreateDeviceRGB()
+        var colors: [CGColor] = []
+        var locations: [CGFloat] = []
+        for step in 0...steps {
+            let u = Double(step) / Double(steps)
+            let sample = ((u + phase).truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1)
+            let scaled = sample * Double(count)
+            let index = Int(floor(scaled)) % count
+            let fraction = CGFloat(scaled - floor(scaled))
+            let a = palette[index]
+            let b = palette[(index + 1) % count]
+            if let color = CGColor(colorSpace: space, components: [
+                a.r + (b.r - a.r) * fraction,
+                a.g + (b.g - a.g) * fraction,
+                a.b + (b.b - a.b) * fraction,
+                1,
+            ]) {
+                colors.append(color)
+                locations.append(CGFloat(u))
+            }
+        }
+        guard colors.count == locations.count, colors.count > 1 else { return nil }
+        return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
     }
 
     private static let wipeGradient = CGGradient(
