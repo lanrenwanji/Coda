@@ -364,10 +364,13 @@ public final class LyraLiveActivityController {
                 active = index
             }
         }
-        guard var index = active, lines.indices.contains(index) else {
-            let fallback = lines.lastIndex { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.time <= time + 0.15 }
-            guard let fallback else { return ([], 0, 0) }
-            index = fallback
+        let activeLine: Int
+        if let candidate = active, lines.indices.contains(candidate) {
+            activeLine = candidate
+        } else if let fallback = lines.lastIndex(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.time <= time + 0.15 }) {
+            activeLine = fallback
+        } else {
+            return ([], 0, 0)
         }
         let trim: (Int) -> String = { idx in
             guard idx >= 0, idx < lines.count else { return "" }
@@ -391,9 +394,9 @@ public final class LyraLiveActivityController {
             }
             return ""
         }
-        let current = trim(index)
+        let current = trim(activeLine)
         guard !current.isEmpty else { return ([], 0, 0) }
-        return ([nonEmpty(before: index), current, nonEmpty(after: index)], index, 1)
+        return ([nonEmpty(before: activeLine), current, nonEmpty(after: activeLine)], activeLine, 1)
     }
 
     // MARK: - Artwork
