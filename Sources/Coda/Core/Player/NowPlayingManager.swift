@@ -320,8 +320,7 @@ final class NowPlayingManager {
         return UIImage(cgImage: result.image)
     }
 
-    /// 静态封面组成 3:4 锁屏全屏预览：背景用封面模糊铺满，完整方形封面居中缩小，
-    /// 避免系统按 3:4 铺满屏幕时把左右两侧的文字/画面裁掉。
+    /// 静态封面裁成 3:4（最初的版本：铺满锁屏全屏，预览图比例不对时系统会忽略并退回普通方形封面）。
     @MainActor
     private static func staticPreviewFrame(of url: URL, matching size: CGSize) async -> UIImage? {
         guard let image = await ImageCache.shared.image(for: url) else { return nil }
@@ -329,51 +328,15 @@ final class NowPlayingManager {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         format.opaque = true
-        let blurred = blurredFillImage(image, size: target)
         return UIGraphicsImageRenderer(size: target, format: format).image { _ in
-            if let blurred {
-                blurred.draw(in: CGRect(origin: .zero, size: target))
-            } else {
-                UIColor.black.setFill()
-                UIRectFill(CGRect(origin: .zero, size: target))
-            }
-            UIColor.black.withAlphaComponent(0.18).setFill()
-            UIRectFill(CGRect(origin: .zero, size: target))
             let source = image.size
             guard source.width > 0, source.height > 0 else { return }
-            // 3:4 画布整幅按屏宽呈现：完整方形封面占满画布宽度，上下留模糊背景，
-            // 既不裁切封面四边，又能铺满锁屏全屏。
-            let side = target.width
-            let drawSize = CGSize(width: side, height: side * source.height / source.width)
+            let scale = max(target.width / source.width, target.height / source.height)
+            let drawSize = CGSize(width: source.width * scale, height: source.height * scale)
             let origin = CGPoint(x: (target.width - drawSize.width) / 2,
                                  y: (target.height - drawSize.height) / 2)
             image.draw(in: CGRect(origin: origin, size: drawSize))
         }
-    }
-
-    /// 封面放大铺满目标尺寸后做高斯模糊，作为 3:4 画布的填充背景。
-    private static func blurredFillImage(_ image: UIImage, size: CGSize) -> UIImage? {
-        guard let ciInput = CIImage(image: image) else { return nil }
-        let extent = ciInput.extent
-        guard extent.width > 0, extent.height > 0 else { return nil }
-        let scale = max(size.width / extent.width, size.height / extent.height)
-        let scaledWidth = extent.width * scale
-        let scaledHeight = extent.height * scale
-        let scaled = ciInput
-            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .transformed(by: CGAffineTransform(
-                translationX: (size.width - scaledWidth) / 2,
-                y: (size.height - scaledHeight) / 2))
-            .clampedToExtent()
-            .cropped(to: CGRect(origin: .zero, size: size))
-        guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
-        filter.setValue(scaled, forKey: kCIInputImageKey)
-        filter.setValue(24.0, forKey: kCIInputRadiusKey)
-        guard let output = filter.outputImage?.cropped(to: CGRect(origin: .zero, size: size)),
-              let cgImage = CIContext().createCGImage(output, from: CGRect(origin: .zero, size: size)) else {
-            return nil
-        }
-        return UIImage(cgImage: cgImage)
     }
     #endif
 

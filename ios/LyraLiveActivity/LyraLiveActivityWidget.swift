@@ -47,7 +47,7 @@ struct LyraLiveActivityWidget: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 6) {
                         if context.state.showLyrics, !context.state.lyricTexts.isEmpty {
                             LyraExpandedLyric(state: context.state)
                         }
@@ -106,7 +106,7 @@ struct LyraLockScreenCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 5) {
             // 顶部：小方形封面 + 歌名 · 歌手 + 声纹
             HStack(spacing: 9) {
                 LyraLockArtwork(base64: state.artworkBase64, size: 24)
@@ -127,25 +127,25 @@ struct LyraLockScreenCard: View {
 
             // 固定三行歌词（上一句 / 当前句 / 下一句）；缺行用空格占位，避免卡片高度塌缩。
             if let lyric = activeLyric {
-                VStack(spacing: 2) {
+                VStack(spacing: 1) {
                     Text(previousLyric ?? " ")
                         .font(.system(size: 15))
                         .foregroundStyle(.white.opacity(0.50))
                         .lineLimit(1)
                         .minimumScaleFactor(0.70)
-                        .frame(maxWidth: .infinity, minHeight: 21, maxHeight: 21, alignment: .center)
+                        .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20, alignment: .center)
                     Text(lyric)
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.62)
-                        .frame(maxWidth: .infinity, minHeight: 27, maxHeight: 27, alignment: .center)
+                        .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26, alignment: .center)
                     Text(nextLyric ?? " ")
                         .font(.system(size: 15))
                         .foregroundStyle(.white.opacity(0.50))
                         .lineLimit(1)
                         .minimumScaleFactor(0.70)
-                        .frame(maxWidth: .infinity, minHeight: 21, maxHeight: 21, alignment: .center)
+                        .frame(maxWidth: .infinity, minHeight: 20, maxHeight: 20, alignment: .center)
                 }
                 .multilineTextAlignment(.center)
             } else {
@@ -153,12 +153,61 @@ struct LyraLockScreenCard: View {
                     .font(.system(size: 15))
                     .foregroundStyle(.white.opacity(0.62))
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 69, maxHeight: 69, alignment: .center)
+                    .frame(maxWidth: .infinity, minHeight: 66, maxHeight: 66, alignment: .center)
             }
+
+            // 与灵动岛实时活动一致的全部功能：进度 + 收藏 / 上一首 / 播放暂停 / 下一首 / AirPlay
+            LyraProgress(state: state)
+            LyraLockControls(state: state)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// 锁屏卡片完整控制条：收藏、上一首、播放/暂停、下一首、AirPlay。
+struct LyraLockControls: View {
+    let state: LyraActivityAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(intent: LyraLiveFavoriteIntent()) {
+                Image(systemName: state.isLoved ? "star.fill" : "star")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(state.isLoved ? Color.yellow : Color.white.opacity(0.9))
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }
+            .buttonStyle(.plain)
+            Button(intent: LyraLivePreviousIntent()) {
+                Image(systemName: "backward.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }
+            .buttonStyle(.plain)
+            Button(intent: LyraLiveToggleIntent()) {
+                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }
+            .buttonStyle(.plain)
+            Button(intent: LyraLiveNextIntent()) {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }
+            .buttonStyle(.plain)
+            Link(destination: URL(string: "lyra://airplay")!) {
+                Image(systemName: "airplayaudio")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }
+        }
+        .frame(height: 28)
     }
 }
 
@@ -194,15 +243,33 @@ struct LyraLockArtwork: View {
 struct LyraExpandedLyric: View {
     let state: LyraActivityAttributes.ContentState
 
+    private var lines: [String] {
+        state.lyricTexts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
     var body: some View {
-        Group {
-            if state.lyricActive >= 0, state.lyricActive < state.lyricTexts.count {
-                Text(state.lyricTexts[state.lyricActive])
-                    .font(.system(size: 14, weight: .semibold))
+        if state.lyricActive >= 0, state.lyricActive < lines.count, !lines[state.lyricActive].isEmpty {
+            VStack(spacing: 0) {
+                Text(state.lyricActive - 1 >= 0 && !lines[state.lyricActive - 1].isEmpty ? lines[state.lyricActive - 1] : " ")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.48))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .frame(maxWidth: .infinity, minHeight: 15, maxHeight: 15, alignment: .center)
+                Text(lines[state.lyricActive])
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .minimumScaleFactor(0.68)
+                    .frame(maxWidth: .infinity, minHeight: 19, maxHeight: 19, alignment: .center)
+                Text(state.lyricActive + 1 < lines.count && !lines[state.lyricActive + 1].isEmpty ? lines[state.lyricActive + 1] : " ")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.48))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                    .frame(maxWidth: .infinity, minHeight: 15, maxHeight: 15, alignment: .center)
             }
+            .multilineTextAlignment(.center)
         }
     }
 }
