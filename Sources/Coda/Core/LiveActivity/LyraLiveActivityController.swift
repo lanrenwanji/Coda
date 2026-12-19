@@ -260,7 +260,7 @@ public final class LyraLiveActivityController {
         // 前台每秒刷新一次声纹；锁屏/后台仅在歌曲、播放状态或歌词行变化时立即刷新，
         // 不持续高频占用 ActivityKit 预算。
         let foreground = UIApplication.shared.applicationState == .active
-        let interval: TimeInterval = foreground ? 1.0 : 15.0
+        let interval: TimeInterval = foreground ? 1.0 : 2.0
         guard meaningfulChange || now.timeIntervalSince(lastPush) >= interval else { return }
         lastPush = now
         lastStateKey = stateKey
@@ -353,23 +353,47 @@ public final class LyraLiveActivityController {
         at time: TimeInterval
     ) -> (texts: [String], base: Int, active: Int) {
         guard let lyrics = player.lyrics else { return ([], 0, 0) }
-        let lines = lyrics.synchronizedLines.filter {
-            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+        let lines = lyrics.synchronizedLines
         guard !lines.isEmpty else { return ([], 0, 0) }
-        var active = 0
-        for (index, line) in lines.enumerated() where line.time <= time + 0.15 {
-            active = index
+        // 与系统 Now Playing 锁屏主卡片保持一致：直接取 LyricsCursor 的 activeIndex，
+        // 它在主线程按时钟自动推进，不依赖可能滞后的 player.progress。
+        var active = player.lyricsCursor.activeIndex
+        if active == nil {
+            let position = player.lyricsCursor.playbackTime
+            for (index, line) in lines.enumerated() where line.time <= position + 0.15 {
+                active = index
+            }
         }
-        // 二改：锁屏卡片固定为「上一句 / 当前句 / 下一句」三行；
-        // 首句/末句用空串占位，保证卡片始终保留三行布局，不因少一行而塌缩。
-        let trim: (Int) -> String = { index in
-            guard index >= 0, index < lines.count else { return "" }
-            return lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var index = active, lines.indices.contains(index) else {
+            let fallback = lines.lastIndex { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.time <= time + 0.15 }
+            guard let fallback else { return ([], 0, 0) }
+            index = fallback
         }
-        let texts = [trim(active - 1), trim(active), trim(active + 1)]
-        guard !texts[1].isEmpty else { return ([], 0, 0) }
-        return (texts, active, 1)
+        let trim: (Int) -> String = { i in
+            guard i >= 0, i < lines.count else { return "" }
+            return lines[i].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func nonEmpty(before i: Int) -> String {
+            var j = i - 1
+            while j >= 0 {
+                let t = trim(j)
+                if !t.isEmpty { return t }
+                j -= 1
+            }
+            return ""
+        }
+        func nonEmpty(after i: Int) -> String {
+            var j = i + 1
+            while j < lines.count {
+                let t = trim(j)
+                if !t.isEmpty { return t }
+                j += 1
+            }
+            return ""
+        }
+        let current = trim(index)
+        guard !current.isEmpty else { return ([], 0, 0) }
+        return ([nonEmpty(before: index), current, nonEmpty(after: index)], index, 1)
     }
 
     // MARK: - Artwork

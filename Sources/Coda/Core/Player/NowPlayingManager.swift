@@ -337,13 +337,13 @@ final class NowPlayingManager {
                 UIColor.black.setFill()
                 UIRectFill(CGRect(origin: .zero, size: target))
             }
-            UIColor.black.withAlphaComponent(0.28).setFill()
+            UIColor.black.withAlphaComponent(0.18).setFill()
             UIRectFill(CGRect(origin: .zero, size: target))
             let source = image.size
             guard source.width > 0, source.height > 0 else { return }
-            // 锁屏系统会用 3:4 画面铺满整屏并左右裁切，中央约 61% 才是可见区域；
-            // 方形封面占 3:4 画布宽度的 58%，系统裁切后仍能完整显示。
-            let side = target.width * 0.58
+            // 3:4 画布整幅按屏宽呈现：完整方形封面占满画布宽度，上下留模糊背景，
+            // 既不裁切封面四边，又能铺满锁屏全屏。
+            let side = target.width
             let drawSize = CGSize(width: side, height: side * source.height / source.width)
             let origin = CGPoint(x: (target.width - drawSize.width) / 2,
                                  y: (target.height - drawSize.height) / 2)
@@ -368,7 +368,7 @@ final class NowPlayingManager {
             .cropped(to: CGRect(origin: .zero, size: size))
         guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
         filter.setValue(scaled, forKey: kCIInputImageKey)
-        filter.setValue(32.0, forKey: kCIInputRadiusKey)
+        filter.setValue(24.0, forKey: kCIInputRadiusKey)
         guard let output = filter.outputImage?.cropped(to: CGRect(origin: .zero, size: size)),
               let cgImage = CIContext().createCGImage(output, from: CGRect(origin: .zero, size: size)) else {
             return nil

@@ -106,12 +106,12 @@ struct LyraLockScreenCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             // 顶部：小方形封面 + 歌名 · 歌手 + 声纹
-            HStack(spacing: 8) {
-                LyraLockArtwork(base64: state.artworkBase64, size: 20)
+            HStack(spacing: 9) {
+                LyraLockArtwork(base64: state.artworkBase64, size: 24)
                 Text(state.subtitle.isEmpty ? state.title : "\(state.title) · \(state.subtitle)")
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
@@ -121,43 +121,43 @@ struct LyraLockScreenCard: View {
                     phase: state.wavePhase,
                     isPlaying: state.isPlaying
                 )
-                .frame(width: 18, height: 13)
+                .frame(width: 22, height: 16)
             }
-            .frame(height: 20)
+            .frame(height: 24)
 
             // 固定三行歌词（上一句 / 当前句 / 下一句）；缺行用空格占位，避免卡片高度塌缩。
             if let lyric = activeLyric {
-                VStack(spacing: 0) {
+                VStack(spacing: 2) {
                     Text(previousLyric ?? " ")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.50))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                        .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .center)
+                        .minimumScaleFactor(0.70)
+                        .frame(maxWidth: .infinity, minHeight: 21, maxHeight: 21, alignment: .center)
                     Text(lyric)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.66)
-                        .frame(maxWidth: .infinity, minHeight: 19, maxHeight: 19, alignment: .center)
+                        .minimumScaleFactor(0.62)
+                        .frame(maxWidth: .infinity, minHeight: 27, maxHeight: 27, alignment: .center)
                     Text(nextLyric ?? " ")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.50))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                        .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .center)
+                        .minimumScaleFactor(0.70)
+                        .frame(maxWidth: .infinity, minHeight: 21, maxHeight: 21, alignment: .center)
                 }
                 .multilineTextAlignment(.center)
             } else {
                 Text(state.subtitle.isEmpty ? " " : state.subtitle)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 15))
                     .foregroundStyle(.white.opacity(0.62))
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 51, maxHeight: 51, alignment: .center)
+                    .frame(maxWidth: .infinity, minHeight: 69, maxHeight: 69, alignment: .center)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
     }
 }

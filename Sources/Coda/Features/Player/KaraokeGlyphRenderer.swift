@@ -382,29 +382,37 @@ struct KaraokeGlyphRenderer {
     /// 深色：强调色提亮并混入少量白；浅色：强调色加深，保证浅底可读。
     private static func qqGradient(light: Bool, tint: LyricTintRGB?) -> CGGradient? {
         let space = CGColorSpaceCreateDeviceRGB()
-        let base = tint ?? LyricTintRGB(r: 0.98, g: 0.62, b: 0.22)
-        let luma = 0.299 * base.r + 0.587 * base.g + 0.114 * base.b
         func clamp(_ v: CGFloat) -> CGFloat { min(1, max(0, v)) }
-        let stops: [(CGFloat, CGFloat, CGFloat)]
+        // QQ 原版「轻盈」使用专辑强调色（偏暖橙/琥珀）；封面本身过灰过暗时退回暖橙。
+        var r = tint?.r ?? 0.98, g = tint?.g ?? 0.62, b = tint?.b ?? 0.22
+        let rawMax = max(r, max(g, b)), rawMin = min(r, min(g, b))
+        if rawMax - rawMin < 0.18 || rawMax < 0.10 {
+            r = 0.98; g = 0.62; b = 0.22
+        }
+        // 提高饱和度：围绕亮度向外拉开通道差。
+        let luma0 = 0.299 * r + 0.587 * g + 0.114 * b
+        r = clamp(luma0 + (r - luma0) * 1.35)
+        g = clamp(luma0 + (g - luma0) * 1.35)
+        b = clamp(luma0 + (b - luma0) * 1.35)
+        let luma = 0.299 * r + 0.587 * g + 0.114 * b
+        var stops: [(CGFloat, CGFloat, CGFloat)]
         if light {
-            let scale = luma > 0.50 ? 0.42 / luma : 0.82
-            let r = clamp(base.r * scale), g = clamp(base.g * scale), b = clamp(base.b * scale * 1.08)
-            stops = [(r * 0.72, g * 0.72, b * 0.80),
-                     (r, g, b),
-                     (clamp(r * 1.18), clamp(g * 1.12), clamp(b * 1.10)),
-                     (r, g, b)]
+            let target: CGFloat = 0.46
+            let scale = luma > 0.01 ? target / luma : 1
+            let rr = clamp(r * scale), gg = clamp(g * scale), bb = clamp(b * scale)
+            stops = [(clamp(rr * 0.78), clamp(gg * 0.78), clamp(bb * 0.84)),
+                     (rr, gg, bb),
+                     (clamp(rr * 1.12), clamp(gg * 1.08), clamp(bb * 1.04)),
+                     (rr, gg, bb)]
         } else {
-            let lift = max(0, 0.58 - luma)
-            let r = clamp(base.r + lift * 0.92)
-            let g = clamp(base.g + lift * 0.92)
-            let b = clamp(base.b + lift * 0.92)
-            let hiR = clamp(r + (1 - r) * 0.46)
-            let hiG = clamp(g + (1 - g) * 0.46)
-            let hiB = clamp(b + (1 - b) * 0.46)
-            stops = [(hiR, hiG, hiB),
-                     (r, g, b),
-                     (clamp(r + (1 - r) * 0.24), clamp(g + (1 - g) * 0.24), clamp(b + (1 - b) * 0.24)),
-                     (r, g, b)]
+            // 深色背景提亮到清晰可读，但保持颜色本身而不是泛白。
+            let target: CGFloat = 0.66
+            let scale = luma > 0.01 ? target / luma : 1
+            let rr = clamp(r * scale), gg = clamp(g * scale), bb = clamp(b * scale)
+            stops = [(clamp(rr * 1.10), clamp(gg * 1.10), clamp(bb * 1.02)),
+                     (rr, gg, bb),
+                     (clamp(rr * 0.94), clamp(gg * 0.94), clamp(bb * 0.94)),
+                     (rr, gg, bb)]
         }
         let colors = stops.compactMap {
             CGColor(colorSpace: space, components: [$0.0, $0.1, $0.2, 1])

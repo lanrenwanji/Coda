@@ -852,8 +852,10 @@ private struct AppleMusicLyricRow: View, Equatable {
         if isBrowsing || contrast == .increased { return 0.72 }
         if qq {
             let d = abs(distance)
-            if d <= 1 { return distance < 0 ? 0.46 : 0.40 }
-            return max(0.10, 0.32 - Double(d - 1) * 0.055)
+            if d == 0 { return 0.62 }
+            if d == 1 { return distance < 0 ? 0.58 : 0.52 }
+            if d == 2 { return 0.44 }
+            return max(0.16, 0.38 - Double(d - 2) * 0.08)
         }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
     }
@@ -866,14 +868,18 @@ private struct AppleMusicLyricRow: View, Equatable {
 
     /// 二改：QQ 音乐风格当前行明显放大，其余行更小。
     private var rowScale: CGFloat {
-        if isActive { return qq ? 1.045 : 1 }
+        if isActive { return 1 }
         if isBrowsing || isSeekTarget { return 1 }
-        return qq ? 0.955 : 0.98
+        return qq ? 1.0 : 0.98
     }
 
     private var blur: CGFloat {
         guard !isActive, !isSeekTarget, !isBrowsing, contrast != .increased,
               !blurGate.suppressed else { return 0 }
+        if qq {
+            let d = abs(distance)
+            return d <= 2 ? 0 : min(3.2, CGFloat(d - 2) * 1.0)
+        }
         return min(3.5, CGFloat(abs(distance)) * 0.65)
     }
 
@@ -962,8 +968,8 @@ private struct AppleMusicLyricRow: View, Equatable {
             // A transparent shadow still costs an offscreen pass per visible row.
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
-            .shadow(color: qqLight ? .clear : (qq ? Color(red: 0.30, green: 0.74, blue: 1.0).opacity(glows ? 0.22 : 0) : Color.white.opacity(glows ? 0.14 : 0)),
-                    radius: glows ? (qq ? 14 : 12) : 0)
+            .shadow(color: qqLight ? .clear : (qq ? Color(red: 1.0, green: 0.62, blue: 0.20).opacity(glows ? 0.18 : 0) : Color.white.opacity(glows ? 0.14 : 0)),
+                    radius: glows ? (qq ? 10 : 12) : 0)
             .animation(reduceMotion ? nil : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
                        value: opacity)
             .blur(radius: blur)
