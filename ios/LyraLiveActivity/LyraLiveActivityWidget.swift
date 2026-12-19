@@ -68,7 +68,7 @@ struct LyraLiveActivityWidget: Widget {
                 }
             } compactLeading: {
                 if showIsland {
-                    LyraArtworkBox(base64: context.state.artworkBase64, size: 36.67, circle: true).widgetURL(lyraOpenURL)
+                    LyraArtworkBox(base64: context.state.artworkBase64, size: 27, circle: true).widgetURL(lyraOpenURL)
                 }
             } compactTrailing: {
                 if showIsland {

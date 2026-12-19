@@ -387,6 +387,7 @@ public final class LyraLiveActivityController {
                 showIsland: showIsland, showLyrics: showLyrics, snapshot: snapshot,
                 lyricIndex: lyricIndex
             )
+            fitStateForDelivery(&state)
             requestActivity(
                 state: state, title: track.name, subtitle: subtitle, playing: playing,
                 duration: duration, elapsed: elapsed, loved: loved, showLock: showLock,
@@ -424,15 +425,13 @@ public final class LyraLiveActivityController {
             showIsland: showIsland, showLyrics: showLyrics, snapshot: snapshot,
             lyricIndex: lyricIndex
         )
-        // 插件 v96：ActivityKit state 体积过大时清空封面，优先保证歌词/进度可更新。
-        if let encoded = try? JSONEncoder().encode(state), encoded.count > 3_900 {
-            state.artworkBase64 = nil
-        }
+        // ActivityKit state 体积上限 4KB：超出时逐级缩小封面而不是直接丢弃。
+        fitStateForDelivery(&state)
         markPushed(
             title: track.name, subtitle: subtitle, playing: playing, duration: duration,
             elapsed: elapsed, loved: loved, showLock: showLock, showIsland: showIsland,
             showLyrics: showLyrics, lyricKey: lyricKey, lyricIndex: lyricIndex,
-            artwork: artworkBase64, now: now
+            artwork: state.artworkBase64, now: now
         )
         enqueueUpdate(state, critical: critical || lyricLineChanged)
     }
@@ -651,6 +650,28 @@ public final class LyraLiveActivityController {
 
     // MARK: - Artwork
 
+    /// 在 ActivityKit 4KB 预算内尽量保留封面：超出时逐级压缩，而非清空封面。
+    private func fitStateForDelivery(_ state: inout LyraActivityAttributes.ContentState) {
+        if let encoded = try? JSONEncoder().encode(state), encoded.count <= 3_900 { return }
+        guard let artwork = state.artworkBase64,
+              let data = Data(base64Encoded: artwork),
+              let image = UIImage(data: data) else {
+            state.artworkBase64 = nil
+            return
+        }
+        state.artworkBase64 = nil
+        let baseBytes = (try? JSONEncoder().encode(state))?.count ?? 0
+        var limit = 3_900 - baseBytes - 40
+        while limit >= 320 {
+            if let smaller = Self.encodedArtwork(image, maxEncodedLength: limit) {
+                state.artworkBase64 = smaller
+                if let encoded = try? JSONEncoder().encode(state), encoded.count <= 3_900 { return }
+                state.artworkBase64 = nil
+            }
+            limit = limit * 3 / 4
+        }
+    }
+
     private func prepareArtwork(for track: Track) {
         let now = Date()
         if artworkTrackID != track.id {
@@ -673,14 +694,20 @@ public final class LyraLiveActivityController {
         guard artworkBase64 == nil else { return }
         // 下载中不重复发起；失败后按退避间隔重试（后台网络偶发失败也能补上封面）。
         guard artworkLoadingTrackID != track.id, now >= artworkRetryAt else { return }
-        guard let pic = track.album.picUrl, !pic.isEmpty,
-              let url = pic.resizedImageURL(300) ?? URL(string: pic) else { return }
+        guard let pic = track.album.picUrl, !pic.isEmpty else { return }
+        var urls: [URL] = []
+        if let resized = pic.resizedImageURL(300) { urls.append(resized) }
+        if let original = URL(string: pic), !urls.contains(original) { urls.append(original) }
+        guard !urls.isEmpty else { return }
 
         let trackID = track.id
         artworkLoadingTrackID = trackID
 
         Task { @MainActor in
-            let image = await ImageCache.shared.image(for: url)
+            var image: UIImage?
+            for url in urls {
+                if let loaded = await ImageCache.shared.image(for: url) { image = loaded; break }
+            }
             guard self.artworkTrackID == trackID else { return }
             self.artworkLoadingTrackID = nil
             guard let image, let encoded = Self.encodedArtwork(image, maxEncodedLength: 2_600) else {

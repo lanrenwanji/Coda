@@ -316,12 +316,12 @@ final class QQLyricScene {
                     completedMaxX = max(completedMaxX, word.x1)
                 }
             }
-            if !allComplete {
-                if hasPartial {
-                    rowPlayedX[rowIndex] = partialX
-                } else if hasCompleted {
-                    rowPlayedX[rowIndex] = completedMaxX
-                }
+            if allComplete {
+                rowPlayedX[rowIndex] = row.right
+            } else if hasPartial {
+                rowPlayedX[rowIndex] = max(partialX, completedMaxX)
+            } else if hasCompleted {
+                rowPlayedX[rowIndex] = completedMaxX
             }
         }
 
@@ -355,7 +355,6 @@ final class QQLyricScene {
                         } else {
                             p = Float((time - start) / max(0.001, end - start))
                         }
-                        let playedWordX = word.x0 + (word.x1 - word.x0) * p
 
                         let liftProgress: Float
                         let lift: Float
@@ -440,7 +439,7 @@ final class QQLyricScene {
                                     continue
                                 }
 
-                                let mask: Float = px <= playedWordX ? 1 : 0
+                                let mask: Float = (playedX >= 0 && px <= playedX) ? 1 : 0
                                 var r = palette.defaultColor.r + (palette.highlight.r - palette.defaultColor.r) * mask
                                 var g = palette.defaultColor.g + (palette.highlight.g - palette.defaultColor.g) * mask
                                 var b = palette.defaultColor.b + (palette.highlight.b - palette.defaultColor.b) * mask
