@@ -17,7 +17,7 @@ struct PortraitVolumeButton: View {
             onInteraction?()
             showsPopover.toggle()
         } label: {
-            PlayerVolumeIcon(volume: volume.fraction, size: 15)
+            PlayerVolumeIcon(volume: displayedVolume, size: 15)
                 .foregroundStyle(Color.primary.opacity(0.72))
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(Color.primary.opacity(0.06)))
@@ -25,43 +25,57 @@ struct PortraitVolumeButton: View {
         }
         .buttonStyle(.pressable)
         .accessibilityLabel("音量")
-        .accessibilityValue("\(Int((volume.fraction * 100).rounded()))%")
+        .accessibilityValue("\(Int((displayedVolume * 100).rounded()))%")
         .accessibilityIdentifier("portraitVolumeButton")
         .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
             volumePopover
         }
     }
 
+    private var displayedVolume: Double {
+        #if targetEnvironment(simulator)
+        Double(player.volume)
+        #else
+        volume.fraction
+        #endif
+    }
+
     private var volumePopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("音量")
-                    .font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Text("\(Int((volume.fraction * 100).rounded()))%")
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            #if targetEnvironment(simulator)
-            HStack(spacing: 10) {
-                Image(systemName: "speaker.fill")
-                    .font(.system(size: 13))
-                PlayerSlider(fraction: Double(player.volume), fillColor: .primary,
-                             trackColor: .primary.opacity(NowPlayingSliderStyle.trackOpacity),
-                             trackHeight: 5,
-                             onChanged: { player.volume = Float($0) },
-                             onEnded: { player.volume = Float($0) })
-                PlayerVolumeIcon(volume: Double(player.volume), size: 14)
-            }
-            #else
-            IOSSystemVolumeSlider(trackHeight: 6, showsLevelIcon: true)
-                .frame(height: 32)
-            #endif
+        VStack(spacing: 8) {
+            Text("音量")
+                .font(.system(size: 13, weight: .semibold))
+            Text("\(Int((displayedVolume * 100).rounded()))%")
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(.secondary)
+            verticalVolumeSlider
+                .padding(.top, 2)
+            Image(systemName: "speaker.wave.3.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(width: 220)
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 14)
+        .frame(width: 112)
         .modifier(PortraitVolumePopoverAdaptation())
+    }
+
+    /// 二改 beta17：音量条改为竖向圆角胶囊，向上拖动增大音量。
+    @ViewBuilder
+    private var verticalVolumeSlider: some View {
+        #if targetEnvironment(simulator)
+        PlayerSlider(fraction: Double(player.volume), axis: .vertical, fillColor: .primary,
+                     trackColor: .primary.opacity(NowPlayingSliderStyle.trackOpacity),
+                     trackHeight: 10,
+                     onChanged: { player.volume = Float($0) },
+                     onEnded: { player.volume = Float($0) })
+            .frame(width: 44, height: 170)
+        #else
+        IOSSystemVolumeSlider(trackHeight: 10, showsLevelIcon: false)
+            .frame(width: 170, height: 44)
+            .rotationEffect(.degrees(-90))
+            .frame(width: 44, height: 170)
+        #endif
     }
 }
 
