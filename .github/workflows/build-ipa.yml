@@ -54,9 +54,18 @@ jobs:
           BUILD_NUM=$((GITHUB_RUN_NUMBER - FIRST_BUILD_RUN))
           if [ "$BUILD_NUM" -lt 0 ]; then BUILD_NUM=0; fi
           test -n "$VERSION" || { echo "读不到 MARKETING_VERSION" >&2; exit 1; }
+          if [[ "$VERSION" == 0.* ]]; then
+            VERSION_LABEL="${VERSION} beta"
+            VERSION_SLUG="${VERSION}-beta"
+          else
+            VERSION_LABEL="$VERSION"
+            VERSION_SLUG="$VERSION"
+          fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_LABEL=$VERSION_LABEL" >> "$GITHUB_ENV"
+          echo "VERSION_SLUG=$VERSION_SLUG" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$BUILD_NUM" >> "$GITHUB_ENV"
-          echo "版本 $VERSION ($BUILD_NUM)"
+          echo "版本 $VERSION_LABEL ($BUILD_NUM)"
 
       - name: 生成 Xcode 工程（xcodegen）
         run: |
@@ -92,12 +101,12 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist" || true
           mkdir -p "$RUNNER_TEMP/payload/Payload" dist
           cp -R "$APP" "$RUNNER_TEMP/payload/Payload/"
-          (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/dist/Lyra-$VERSION-$BUILD_NUMBER-unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/dist/Lyra-$VERSION_SLUG-$BUILD_NUMBER-unsigned.ipa" Payload)
           ls -lh dist/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ipa-${{ env.VERSION }}-${{ env.BUILD_NUMBER }}
+          name: ipa-${{ env.VERSION_SLUG }}-${{ env.BUILD_NUMBER }}
           path: dist/*.ipa
           retention-days: 30
 
@@ -106,7 +115,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v${VERSION}-b${BUILD_NUMBER}"
+          TAG="v${VERSION_SLUG}-b${BUILD_NUMBER}"
           gh release create "$TAG" dist/*.ipa \
-            --title "Lyra $VERSION ($BUILD_NUMBER)" \
+            --title "Lyra $VERSION_LABEL ($BUILD_NUMBER)" \
             --notes "由 GitHub Actions 自动编译的未签名 IPA，需自行签名后安装。本版新增原生锁屏 / 灵动岛实时活动（全屏封面、动态封面、锁屏歌词、播放控制），以及底栏样式切换（原始版本 / 滚动收缩 / Safari 风格）。"

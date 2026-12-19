@@ -17,7 +17,13 @@ struct AppAboutInfo {
         }
         self.repository = repository
         name = value("CFBundleDisplayName") ?? value("CFBundleName") ?? Self.repositoryName(repository)
-        version = value("CFBundleShortVersionString") ?? "dev"
+        let rawVersion = value("CFBundleShortVersionString") ?? "dev"
+        // 二改：测试版（0.x.x）显示为 "0.2.2 beta" 格式；正式版 1.0.0 起保持纯数字。
+        if rawVersion.hasPrefix("0."), !rawVersion.lowercased().contains("beta") {
+            version = "\(rawVersion) beta"
+        } else {
+            version = rawVersion
+        }
         build = value("CFBundleVersion") ?? "—"
         commit = value("CodaGitCommit").flatMap { $0 == "unknown" ? nil : $0 }
         developer = value("CodaDeveloperName") ?? Self.repositoryOwner(repository)
