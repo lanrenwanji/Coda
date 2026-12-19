@@ -80,8 +80,7 @@ final class MotionCoverModel: ObservableObject {
     }
 }
 
-/// 二改 beta20：全屏动态封面保持完整宽度等比适配，不再 aspect-fill 裁切两侧；
-/// 封面底色补足上下留白，播放信息与控件叠在上方显示。
+/// 二改 beta22：全屏动态封面与锁屏式满屏封面一致，等比铺满整屏；封面底色补足边缘。
 struct NowPlayingMotionCover: View {
     let cover: MotionCover
     let playing: Bool
@@ -137,7 +136,7 @@ final class LoopingVideoView: UIView {
         player.audiovisualBackgroundPlaybackPolicy = .pauses
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
         let layer = layer as! AVPlayerLayer
-        layer.videoGravity = .resizeAspect
+        layer.videoGravity = .resizeAspectFill
         layer.player = player
         readiness = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
             guard layer.isReadyForDisplay else { return }

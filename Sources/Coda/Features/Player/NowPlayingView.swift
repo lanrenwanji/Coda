@@ -78,8 +78,8 @@ struct NowPlayingView: View {
     /// The artwork state before the current update; onChange refreshes it
     /// after the render, so a switch away from the artwork still reads true.
     @State private var portraitArtworkWasShown = false
-    /// 二改 beta18：封面页默认显示「完整封面卡片」，点封面进入全屏，再点卡片封面区域恢复。
-    @State private var portraitArtworkFullscreen = false
+    /// 二改 beta22：封面模式（卡片封面/全屏封面）持久保存，跨页面与重启恢复上次选择。
+    @AppStorage("player.portraitArtworkFullscreen") private var portraitArtworkFullscreen = false
     @Environment(\.accessibilityVoiceOverEnabled) private var playerVoiceOverEnabled
     #endif
     @State private var showLyricsOnMobile = false
@@ -648,7 +648,6 @@ struct NowPlayingView: View {
             portraitArtworkWasShown = expanded
             registerPortraitControlsActivity()
             if !expanded {
-                portraitArtworkFullscreen = false
                 portraitPageBehindArtwork = contentPage
             }
             if expanded {
@@ -682,7 +681,6 @@ struct NowPlayingView: View {
             } catch { return }
             portraitLyricsEntrancePresented = true
         }
-        .onDisappear { portraitArtworkFullscreen = false }
         .accessibilityIdentifier("portraitNowPlaying")
     }
 

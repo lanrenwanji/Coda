@@ -70,8 +70,8 @@ struct NowPlayingPortraitArtwork: View {
     }
 }
 
-/// 二改 beta20：锁屏式全屏封面——背景用同图虚化铺满整屏，前景保留封面
-/// 完整宽度等比适配，不再用 aspect-fill 放大导致左右被裁切。
+/// 二改 beta22：全屏封面改为锁屏式满屏铺满——封面图等比铺满整块屏幕，
+/// 不再只在中间显示方形封面并用虚化背景留边；播放信息与控件叠在封面之上。
 struct NowPlayingFullBleedArtwork: View {
     let image: PlatformImage?
 
@@ -83,16 +83,10 @@ struct NowPlayingFullBleedArtwork: View {
                 if let image {
                     Image(platformImage: image)
                         .resizable()
+                        .interpolation(.high)
                         .aspectRatio(contentMode: .fill)
                         .frame(width: size.width, height: size.height)
-                        .scaleEffect(1.12)
-                        .blur(radius: 32)
-                    Color.black.opacity(0.16)
-                    Image(platformImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: size.width, height: size.height)
+                        .clipped()
                 } else {
                     Image(systemName: "music.note")
                         .font(.system(size: 64, weight: .light))

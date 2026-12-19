@@ -1,1 +1,1 @@
-2026-12-20 beta21 portrait-lyrics-viewport landscape-decoration-align
+2026-12-20 beta22 fullbleed-cover-persist-mode-decoration-fade

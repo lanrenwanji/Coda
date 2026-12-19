@@ -27,6 +27,19 @@ struct LyraProgressDecorationView: View {
                 )
             }
         }
+        // 二改 beta22：进度条装扮左右两端轻微渐隐，避免线条在边缘生硬截断。
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.08),
+                    .init(color: .black, location: 0.92),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
