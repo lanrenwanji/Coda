@@ -143,7 +143,6 @@ struct KaraokeGlyphRenderer {
     private var qqNextLineStart: TimeInterval?
     private var qqScene: QQLyricScene?
     private var qqFullImage: CGImage?
-    private var qqBaseRGB: (Float, Float, Float) = (1, 1, 1)
     private var qqLineBounds: CGRect = .null
     private var qqLineStart: TimeInterval = 0
     private var qqLineEnd: TimeInterval = 0
@@ -164,9 +163,8 @@ struct KaraokeGlyphRenderer {
         qqScene = nil
         qqFullImage = nil
         qqLineBounds = .null
-        // QQ 默认皮肤的默认文字色是纯白（深色轻盈）。浅色轻盈沿用页面
-        // 传入的墨蓝色；高亮色仍使用 QQ 默认皮肤的 #00CC70。
-        qqBaseRGB = qqLight ? Self.rgbComponents(style.color) : (1, 1, 1)
+        // QQ「轻盈」的文字色由 QQNewStylePalette 按封面主色相决定，
+        // 这里不再保留旧默认皮肤的固定绿色/白色常量。
         // The tiles are cut per character advance so each glyph can be wiped on
         // its own. A reading wider than its base overhangs that advance and
         // used to be clipped by the cut (くちびる over 唇 lost its く), so the
@@ -245,8 +243,11 @@ struct KaraokeGlyphRenderer {
         if qqEnabled {
             guard !tiles.isEmpty else { return nil }
             let line = qqLineBounds.isNull ? cachedBounds : qqLineBounds
-            let end = max(qqLineEnd + 1.5, qqLineStart + (reduced ? 0 : qqLineAnimDuration + 0.2))
-            guard time >= qqLineStart - 0.05, time <= end else { return nil }
+            // 抬升动画在第一个字前 200ms 就已经开始（liftPreludeMs），
+            // 球体扫过和整行着色持续到最后一个字结束后。
+            let end = max(qqLineEnd + 0.10,
+                          qqLineStart + (reduced ? 0 : qqLineAnimDuration + 0.20))
+            guard time >= qqLineStart - 0.20, time <= end else { return nil }
             return line.insetBy(dx: -size * 0.35, dy: -size * 0.35).integral
         }
         let phases = tiles.map { tile in
@@ -408,16 +409,22 @@ struct KaraokeGlyphRenderer {
     }
 
     private func qqPalette() -> QQLyricScene.Palette {
-        let base = qqBaseRGB
-        // QQ 默认皮肤资源：2131101759 -> r/j/skin_highlight_color.xml = #FF00CC70。
+        // QQ 21.0.7「轻盈」新版配色：按封面主色相选择 ok.calculateColors 的
+        // 固定色板。深色文字恒为白色，高亮色随封面变化（蓝封面 #368AFF、
+        // 绿封面 #00FF2E 等），不再固定为旧默认皮肤绿色 #00CC70。
+        let palette = QQNewStylePalette.palette(tint: qqTint, light: qqLightEnabled)
+        // 当前行未唱部分是半透明白（深色实测叠在 #032F6C 上约 RGB(80,104,128)）。
+        let defaultAlpha: Float = qqLightEnabled ? 0.55 : 0.30
         let highlight: (r: Float, g: Float, b: Float, a: Float) =
-            (r: 0, g: 204.0 / 255.0, b: 112.0 / 255.0, a: 1)
-        // 播放页 defaultColor 的 alpha = 178 / 255 ≈ 0.698。
+            (r: Float(palette.highlight.r), g: Float(palette.highlight.g),
+             b: Float(palette.highlight.b), a: 1)
         let defaultColor: (r: Float, g: Float, b: Float, a: Float) =
-            (r: base.0, g: base.1, b: base.2, a: 178.0 / 255.0)
-        // glowColor = 默认文字色（深色轻盈下为纯白）。
+            (r: Float(palette.text.r), g: Float(palette.text.g),
+             b: Float(palette.text.b), a: defaultAlpha)
+        // glowColor = 默认文字色（深色轻盈下为纯白），扫过的光团仍是白色。
         let glow: (r: Float, g: Float, b: Float, a: Float) =
-            (r: base.0, g: base.1, b: base.2, a: 1)
+            (r: Float(palette.text.r), g: Float(palette.text.g),
+             b: Float(palette.text.b), a: 1)
         return QQLyricScene.Palette(highlight: highlight, defaultColor: defaultColor, glow: glow)
     }
 

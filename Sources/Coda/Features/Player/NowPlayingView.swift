@@ -1486,9 +1486,9 @@ struct LyricMainText: View {
         // modes: SwiftUI's Text may wrap elsewhere, so the line would rewrap
         // when it activates. The resting ink also keeps one color; brightening
         // it while it fades out would flash the unsung words.
-        let ink: Color = qqLight
-            ? Color(red: 0.07, green: 0.11, blue: 0.17)
-            : .white
+        let ink: Color = qq
+            ? QQNewStylePalette.textColor(tint: qqTint, light: qqLight)
+            : (qqLight ? Color(red: 0.07, green: 0.11, blue: 0.17) : .white)
         LyricText(
             line: line, size: size, weight: weight,
             color: ink.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
@@ -1560,7 +1560,9 @@ private struct ActiveKaraokeLyricText: View {
         // playback tick or re-lays out LazyVStack during a karaoke wipe.
         KaraokeLyricLine(
             line: line, words: words, size: size, weight: weight,
-            color: qqLight ? Color(red: 0.07, green: 0.11, blue: 0.17) : .white,
+            color: qq
+                ? QQNewStylePalette.textColor(tint: qqTint, light: qqLight)
+                : (qqLight ? Color(red: 0.07, green: 0.11, blue: 0.17) : .white),
             aurora: aurora, qq: qq, qqLight: qqLight, qqTint: qqTint, qqEndTime: qqEndTime,
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation

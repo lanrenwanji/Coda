@@ -64,6 +64,7 @@ final class QQLyricScene {
     private let totalAnimDuration: TimeInterval
 
     private var frameAppliedPos: TimeInterval?
+    private var lastRenderTime: TimeInterval?
 
     // QQ PlayerMultiLineLyricViewDelegate / gl.l values for the default page.
     private static let liftPrelude: TimeInterval = 0.200
@@ -228,6 +229,12 @@ final class QQLyricScene {
     /// space of `bounds` passed at init.
     func render(at time: TimeInterval, nextSentenceStart: TimeInterval?, palette: Palette,
                 reduced: Bool) -> (image: CGImage, rect: CGRect)? {
+        // QQ 的 mFrameAppliedPos 在 seek/跳转后由新上传的帧重新建立；时间
+        // 大幅回退或跳变时同步重置，避免球体扫过停在旧相位。
+        if let last = lastRenderTime, abs(time - last) > 0.75 {
+            frameAppliedPos = nil
+        }
+        lastRenderTime = time
         if frameAppliedPos == nil {
             frameAppliedPos = max(time, firstWordStart)
         }

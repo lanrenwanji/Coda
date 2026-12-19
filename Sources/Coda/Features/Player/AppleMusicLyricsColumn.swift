@@ -114,8 +114,8 @@ struct AppleMusicLyricsColumn: View {
     /// QQ 音乐样式下，整句歌词按「本句起点 → 下一句起点」均匀推进逐字高亮。
     private func qqLineEnd(after index: Int, line: LyricLine) -> TimeInterval {
         let next = index + 1 < lyrics.lines.count ? lyrics.lines[index + 1].time : line.time + 6
-        let clamped = min(max(next, line.time + 1.0), line.time + 10)
-        return clamped
+        // QQ 的 nextSentenceStartTime 就是下一句开始时间，不再自行截断到 10 秒。
+        return max(next, line.time + 0.1)
     }
 
     private func primaryFontSize(width: CGFloat) -> CGFloat {
@@ -851,26 +851,29 @@ private struct AppleMusicLyricRow: View, Equatable {
         if isActive || isSeekTarget { return 1 }
         if isBrowsing || contrast == .increased { return 0.72 }
         if qq {
-            // 参考视频实测：未唱行约为白字的 0.36–0.40 透明度，上一句更暗，
-            // 越远的行继续衰减。
+            // QQ「轻盈」实测：上一句明显压暗，下一句最亮，越远越淡；
+            // 当前行未唱部分由渲染器按 30% 白色绘制，行本身保持不透明。
             let d = abs(distance)
             if distance < 0 {
-                if d == 1 { return 0.30 }
-                if d == 2 { return 0.18 }
-                return max(0.06, 0.14 - Double(d - 2) * 0.04)
+                if d == 1 { return 0.18 }
+                if d == 2 { return 0.10 }
+                return max(0.04, 0.08 - Double(d - 2) * 0.02)
             }
-            if d == 0 { return 0.58 }
+            if d == 0 { return 1.0 }
             if d == 1 { return 0.40 }
-            if d == 2 { return 0.38 }
-            if d == 3 { return 0.32 }
-            if d == 4 { return 0.26 }
-            return max(0.10, 0.20 - Double(d - 4) * 0.04)
+            if d == 2 { return 0.30 }
+            if d == 3 { return 0.22 }
+            if d == 4 { return 0.14 }
+            return max(0.08, 0.14 - Double(d - 4) * 0.03)
         }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
     }
 
-    /// 二改：QQ 音乐轻盈样式的底色（深色为雾蓝白，浅色为深墨蓝）。
+    /// 二改：QQ 音乐轻盈样式的底色（按封面主色相从「轻盈」色板取字色）。
     private var ink: Color {
+        if qq {
+            return QQNewStylePalette.textColor(tint: qqTint, light: qqLight)
+        }
         if qqLight { return Color(red: 0.07, green: 0.11, blue: 0.17) }
         return .white
     }
@@ -908,7 +911,11 @@ private struct AppleMusicLyricRow: View, Equatable {
     }
 
     private var annotationColor: Color {
-        ink.opacity(isActive ? 0.76 : 0.25)
+        if qq {
+            // 轻盈当前行的罗马音是纯白高亮，未唱行随整行透明度一起衰减。
+            return ink.opacity(isActive ? 1.0 : 0.85)
+        }
+        return ink.opacity(isActive ? 0.76 : 0.25)
     }
 
     @ViewBuilder
