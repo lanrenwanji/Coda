@@ -93,15 +93,17 @@ struct NowPlayingFullBleedArtwork: View {
     }
 }
 
-/// 二改 beta18：播放页封面卡片——完整封面顶对齐展示，屏幕其余区域用同一张
-/// 封面的虚化版本铺满，避免裁掉封面主体。
+/// 二改 beta19：播放页封面卡片——完整封面以带圆角的方形卡片浮在顶部，
+/// 其余屏幕用同一张封面的虚化版本铺满，对应参考图的卡片层次。
 struct NowPlayingArtworkCardBackdrop: View {
     let image: PlatformImage?
+    let cardRect: CGRect
+    let cornerRadius: CGFloat
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            ZStack(alignment: .top) {
+            ZStack(alignment: .topLeading) {
                 if let image {
                     Image(platformImage: image)
                         .resizable()
@@ -109,19 +111,31 @@ struct NowPlayingArtworkCardBackdrop: View {
                         .frame(width: size.width, height: size.height)
                         .scaleEffect(1.12)
                         .blur(radius: 32)
-                    Color.black.opacity(0.18)
+                    Color.black.opacity(0.16)
                     Image(platformImage: image)
                         .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: size.width, height: size.height, alignment: .top)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: cardRect.width, height: cardRect.height)
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)
+                        }
+                        .shadow(color: .black.opacity(0.34), radius: 26, x: 0, y: 16)
+                        .position(x: cardRect.midX, y: cardRect.midY)
                 } else {
                     LinearGradient(colors: [Color.white.opacity(0.10), Color.black.opacity(0.72)],
                                    startPoint: .top, endPoint: .bottom)
-                    Image(systemName: "music.note")
-                        .font(.system(size: 64, weight: .light))
-                        .foregroundStyle(.white.opacity(0.28))
-                        .frame(width: size.width, height: size.width)
-                        .frame(width: size.width, height: size.height, alignment: .top)
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                        .overlay {
+                            Image(systemName: "music.note")
+                                .font(.system(size: 64, weight: .light))
+                                .foregroundStyle(.white.opacity(0.28))
+                        }
+                        .frame(width: cardRect.width, height: cardRect.height)
+                        .shadow(color: .black.opacity(0.34), radius: 26, x: 0, y: 16)
+                        .position(x: cardRect.midX, y: cardRect.midY)
                 }
             }
             .frame(width: size.width, height: size.height)

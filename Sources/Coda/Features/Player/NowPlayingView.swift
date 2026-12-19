@@ -61,6 +61,7 @@ struct NowPlayingView: View {
     @State private var loadedArtwork = CachedImageState()
     @State private var loadedArtworkColors: ArtworkColors = .fallback
     @StateObject private var motionCover = MotionCoverModel()
+    @ObservedObject private var volumePanel = PortraitVolumePanelModel.shared
     @State private var portraitLyricsEntrancePresented = true
     @State private var portraitLyricsEntranceStartedAt: ContinuousClock.Instant?
     @State private var portraitLyricsExitStartedAt: ContinuousClock.Instant?
@@ -95,7 +96,7 @@ struct NowPlayingView: View {
                 NowPlayingTouchShield()
                     .ignoresSafeArea()
                 #endif
-                backdrop(size: geo.size)
+                backdrop(size: geo.size, safeAreaTop: geo.safeAreaInsets.top)
 
                 #if os(iOS)
                 if usesPortraitLayout(size: geo.size) {
@@ -104,7 +105,11 @@ struct NowPlayingView: View {
                     regularLayout(size: geo.size)
                 }
                 if usesPortraitLayout(size: geo.size), portraitShowsArtwork {
-                    portraitArtworkCoverTapRegion(size: geo.size)
+                    portraitArtworkCoverTapRegion(size: geo.size, safeAreaTop: geo.safeAreaInsets.top)
+                }
+                if volumePanel.isPresented {
+                    PortraitVolumePanelOverlay()
+                        .zIndex(1000)
                 }
                 #else
                 if geo.size.width < WindowLayout.singleColumnPlayerWidth {
@@ -157,6 +162,10 @@ struct NowPlayingView: View {
             guard player.showNowPlaying else { return }
             await motionCover.load(motionCoverEnabled ? player.currentTrack : nil)
         }
+        .onChange(of: player.showNowPlaying) { shown in
+            if !shown { volumePanel.dismiss() }
+        }
+        .onDisappear { volumePanel.dismiss() }
         #endif
         .onChange(of: player.currentTrack?.id) { _ in
             if playlistTrack != nil { playlistTrack = player.currentTrack }
@@ -229,7 +238,7 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder
-    private func backdrop(size: CGSize) -> some View {
+    private func backdrop(size: CGSize, safeAreaTop: CGFloat = 0) -> some View {
         if isQQLyricPageActive(size: size) {
             QQLyricBackdrop(light: settings.lyricStyle == .qqLight, artworkImage: artworkImage, tint: colors.primary)
                 .transition(.opacity)
@@ -258,16 +267,20 @@ struct NowPlayingView: View {
                 }
                 .animation(.easeInOut(duration: 0.45), value: motionCover.cover)
                 .overlay {
-                    // 二改 beta18：封面页默认展示完整封面靠顶 + 下方同图虚化；
-                    // 点击封面进入全屏后使用锁屏同款满屏封面。
+                    // 二改 beta19：封面页默认是圆角封面卡片浮在虚化背景上；
+                    // 点击卡片进入全屏后改为锁屏同款满屏铺满封面，歌曲信息与
+                    // 底部播放控件仍保持在封面之上，不被遮挡。
                     if usesPortraitLayout(size: size), portraitShowsArtwork {
+                        let card = portraitArtworkCardLayout(size: size, safeAreaTop: safeAreaTop)
                         ZStack {
                             if portraitArtworkFullscreen {
                                 if !showsMotionCover(size: size) {
                                     NowPlayingFullBleedArtwork(image: artworkImage)
                                 }
                             } else {
-                                NowPlayingArtworkCardBackdrop(image: artworkImage)
+                                NowPlayingArtworkCardBackdrop(image: artworkImage,
+                                                              cardRect: card.frame,
+                                                              cornerRadius: card.cornerRadius)
                             }
                         }
                         .transition(.opacity)
@@ -276,21 +289,19 @@ struct NowPlayingView: View {
                 }
                 .overlay {
                     if usesPortraitLayout(size: size), portraitShowsArtwork {
-                        let stops: [Gradient.Stop] = portraitArtworkFullscreen ? [
-                            .init(color: .black.opacity(0.30), location: 0),
-                            .init(color: .black.opacity(0.06), location: 0.16),
-                            .init(color: .black.opacity(0), location: 0.32),
-                        ] : [
-                            .init(color: .black.opacity(0.28), location: 0),
-                            .init(color: .black.opacity(0.06), location: 0.22),
-                            .init(color: .black.opacity(0), location: 0.45),
-                            .init(color: .black.opacity(0.20), location: 0.66),
-                            .init(color: .black.opacity(0.72), location: 1),
-                        ]
-                        LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                            .ignoresSafeArea()
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.28), location: 0),
+                                .init(color: .black.opacity(0.06), location: 0.22),
+                                .init(color: .black.opacity(0), location: 0.45),
+                                .init(color: .black.opacity(0.20), location: 0.66),
+                                .init(color: .black.opacity(0.72), location: 1),
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .ignoresSafeArea()
                     }
                 }
                 .animation(.easeInOut(duration: 0.24), value: portraitShowsArtwork)
@@ -507,7 +518,6 @@ struct NowPlayingView: View {
         let contentWidth = portraitControlsWidth(availableWidth: width)
         let showsFullControls = iPadPanel == .lyrics && playlistTrack == nil
         let showsArtwork = !showsSingleColumnLyrics && showsFullControls
-        let hidesForFullscreenArtwork = showsArtwork && portraitArtworkFullscreen
         let lyricsVisible = !showsArtwork && portraitLyricsEntrancePresented
         let showsCollapsedProgressDecoration = showsFullControls && usesPortraitLyricsInterface
             && portraitControlsCollapsed && settings.progressBarStyle != LyraProgressBarStyle.none
@@ -592,10 +602,8 @@ struct NowPlayingView: View {
                     Color.clear.preference(key: PortraitControlsHeightKey.self, value: controls.size.height)
                 }
             }
-            .opacity(hidesForFullscreenArtwork ? 0 : 1)
-            .animation(.easeInOut(duration: 0.24), value: portraitArtworkFullscreen)
-            .allowsHitTesting(!hidesForFullscreenArtwork && (!showsFullControls || !portraitControlsCollapsed))
-            .accessibilityHidden(hidesForFullscreenArtwork || (showsFullControls && portraitControlsCollapsed))
+            .allowsHitTesting(!showsFullControls || !portraitControlsCollapsed)
+            .accessibilityHidden(showsFullControls && portraitControlsCollapsed)
 
             // 二改 beta18：歌词页自动隐藏控件后，底部仍保留进度条装扮。
             if showsCollapsedProgressDecoration {
@@ -675,28 +683,59 @@ struct NowPlayingView: View {
         .accessibilityIdentifier("portraitNowPlaying")
     }
 
-    /// 二改 beta18：卡片模式与全屏模式都只响应「卡片封面」所在的顶部区域；
-/// 全屏时点卡片封面区域才恢复，点底部模糊区域不响应。
-    private func portraitArtworkCoverTapRegion(size: CGSize) -> some View {
+    /// 二改 beta19：卡片封面与点击热区共用同一套几何，确保圆角卡片的实际
+/// 位置/尺寸和可点区域完全一致。
+    private func portraitArtworkCardLayout(size: CGSize, safeAreaTop: CGFloat) -> (frame: CGRect, cornerRadius: CGFloat) {
         let ratio = artworkImage.flatMap { image -> CGFloat? in
             guard image.size.width > 0 else { return nil }
             return max(0.55, min(2.0, image.size.height / image.size.width))
         } ?? 1
-        let coverHeight = max(1, min(size.height, size.width * ratio))
-        return VStack(spacing: 0) {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let horizontalInset: CGFloat = isPad
+            ? min(72, max(32, size.width * 0.06))
+            : max(20, min(28, size.width * 0.06))
+        let layoutWidth = min(max(0, size.width - horizontalInset * 2), 960)
+        let metricsWidth = portraitControlsWidth(availableWidth: layoutWidth)
+        let metrics = ControlMetrics(width: metricsWidth,
+            decorated: settings.progressBarStyle != LyraProgressBarStyle.none)
+        let controlsHeight = metrics.progressHeight + metrics.progressGap
+            + metrics.transportHeight + metrics.transportGap + metrics.utilityHeight
+        let metadataBlockHeight = iPadMetadataHeight + 32
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        let resolvedSafeTop = max(safeAreaTop, window?.safeAreaInsets.top ?? 0)
+        let top = resolvedSafeTop + NowPlayingPresentationMetrics.indicatorTopSpacing
+            + NowPlayingPresentationMetrics.indicatorHeight + 32
+        let maxBottom = size.height - controlsHeight - metadataBlockHeight - 8
+        let availableHeight = max(140, maxBottom - top)
+        let widthLimit = max(0, size.width - horizontalInset * 2)
+        let cardWidth = max(1, min(widthLimit, availableHeight / ratio))
+        let cardHeight = cardWidth * ratio
+        let frame = CGRect(x: (size.width - cardWidth) / 2, y: top,
+                           width: cardWidth, height: cardHeight)
+        return (frame, min(24, cardWidth * 0.07))
+    }
+
+    /// 二改 beta18/19：卡片模式与全屏模式都只响应「卡片封面」这块区域；
+    /// 全屏时点卡片封面区域才恢复，点底部虚化区域不响应。
+    private func portraitArtworkCoverTapRegion(size: CGSize, safeAreaTop: CGFloat) -> some View {
+        GeometryReader { full in
+            let layout = portraitArtworkCardLayout(size: full.size, safeAreaTop: safeAreaTop)
             Button {
                 togglePortraitArtworkFullscreen()
             } label: {
                 Color.clear
-                    .frame(width: size.width, height: coverHeight)
-                    .contentShape(Rectangle())
+                    .frame(width: layout.frame.width, height: layout.frame.height)
+                    .contentShape(RoundedRectangle(cornerRadius: layout.cornerRadius, style: .continuous))
             }
             .buttonStyle(.plain)
+            .position(x: layout.frame.midX, y: layout.frame.midY)
             .accessibilityLabel(portraitArtworkFullscreen ? "恢复封面卡片模式" : "全屏显示封面")
             .accessibilityIdentifier("portraitArtworkFullscreenToggle")
-            Spacer(minLength: 0)
         }
-        .frame(width: size.width, height: size.height, alignment: .top)
+        .ignoresSafeArea()
     }
 
     /// 二改 beta16：封面页的封面改由 backdrop 层呈现，此处只负责把歌曲信息与底部控件空间压在封面之上。
@@ -708,25 +747,23 @@ struct NowPlayingView: View {
             let controlsHeight = metrics.progressHeight + metrics.progressGap
                 + metrics.transportHeight + metrics.transportGap + metrics.utilityHeight
             VStack(spacing: 0) {
-                if !portraitArtworkFullscreen {
-                    Spacer(minLength: 0)
-                    NowPlayingTrackInfoRow(
-                        onOpenDestination: openTrackDestination,
-                        largeMetadata: true,
-                        usesPortraitHeaderSizing: true,
-                        movesMoreToDeviceRow: true,
-                        showsMoreBesideFavorite: true,
-                        metadataWidth: max(0, controlsWidth - portraitMetadataActionsWidth),
-                        onAddToPlaylist: togglePlaylistPanel
-                    )
-                    .frame(width: controlsWidth, alignment: .leading)
-                    .frame(minHeight: iPadMetadataHeight)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 20)
-                    .padding(.bottom, 12)
-                    Color.clear.frame(height: controlsHeight)
-                        .accessibilityHidden(true)
-                }
+                Spacer(minLength: 0)
+                NowPlayingTrackInfoRow(
+                    onOpenDestination: openTrackDestination,
+                    largeMetadata: true,
+                    usesPortraitHeaderSizing: true,
+                    movesMoreToDeviceRow: true,
+                    showsMoreBesideFavorite: true,
+                    metadataWidth: max(0, controlsWidth - portraitMetadataActionsWidth),
+                    onAddToPlaylist: togglePlaylistPanel
+                )
+                .frame(width: controlsWidth, alignment: .leading)
+                .frame(minHeight: iPadMetadataHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 20)
+                .padding(.bottom, 12)
+                Color.clear.frame(height: controlsHeight)
+                    .accessibilityHidden(true)
             }
             .frame(width: width, height: available.size.height)
             .background {

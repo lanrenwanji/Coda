@@ -4,18 +4,40 @@ import Combine
 import Foundation
 import SwiftUI
 
+/// 二改 beta19：音量面板改为无箭头的自绘浮层，宽度随内容收缩。
+final class PortraitVolumePanelModel: ObservableObject {
+    static let shared = PortraitVolumePanelModel()
+    @Published var isPresented = false
+    @Published var anchor: CGRect = .zero
+
+    func present(anchor: CGRect) {
+        self.anchor = anchor
+        withAnimation(.easeOut(duration: 0.18)) { isPresented = true }
+    }
+
+    func dismiss() {
+        guard isPresented else { return }
+        withAnimation(.easeOut(duration: 0.16)) { isPresented = false }
+    }
+}
+
 /// 二改：播放页底部的音量按钮（位于待播清单右侧）。
-/// 点按弹出面板：真机使用系统音量滑轨，模拟器退回应用内音量。
+/// 点按弹出竖向音量面板：真机使用系统音量滑轨，模拟器退回应用内音量。
 struct PortraitVolumeButton: View {
     @EnvironmentObject private var player: PlayerService
     @StateObject private var volume = VolumeLevel()
-    @State private var showsPopover = false
+    @ObservedObject private var panel = PortraitVolumePanelModel.shared
+    @State private var anchorFrame: CGRect = .zero
     var onInteraction: (() -> Void)?
 
     var body: some View {
         Button {
             onInteraction?()
-            showsPopover.toggle()
+            if panel.isPresented {
+                panel.dismiss()
+            } else {
+                panel.present(anchor: anchorFrame)
+            }
         } label: {
             PlayerVolumeIcon(volume: displayedVolume, size: 15)
                 .foregroundStyle(Color.primary.opacity(0.72))
@@ -24,12 +46,16 @@ struct PortraitVolumeButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.pressable)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: VolumeButtonFrameKey.self,
+                                       value: proxy.frame(in: .global))
+            }
+        }
+        .onPreferenceChange(VolumeButtonFrameKey.self) { anchorFrame = $0 }
         .accessibilityLabel("音量")
         .accessibilityValue("\(Int((displayedVolume * 100).rounded()))%")
         .accessibilityIdentifier("portraitVolumeButton")
-        .popover(isPresented: $showsPopover, arrowEdge: .bottom) {
-            volumePopover
-        }
     }
 
     private var displayedVolume: Double {
@@ -39,9 +65,54 @@ struct PortraitVolumeButton: View {
         volume.fraction
         #endif
     }
+}
 
-    private var volumePopover: some View {
-        VStack(spacing: 8) {
+private struct VolumeButtonFrameKey: PreferenceKey {
+    static let defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next.width > 0, next.height > 0 { value = next }
+    }
+}
+
+/// 二改 beta19：无三角箭头的紧凑竖向音量面板，宽度由内容决定。
+struct PortraitVolumePanelOverlay: View {
+    @ObservedObject private var model = PortraitVolumePanelModel.shared
+
+    var body: some View {
+        GeometryReader { geo in
+            let anchor = model.anchor.width > 0
+                ? model.anchor
+                : CGRect(x: geo.size.width - 60, y: geo.size.height - 120, width: 34, height: 34)
+            ZStack(alignment: .bottomTrailing) {
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.dismiss() }
+                PortraitVolumePanelContent()
+                    .padding(.bottom, max(0, geo.size.height - anchor.minY + 10))
+                    .padding(.trailing, max(12, geo.size.width - anchor.maxX))
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea()
+        .transition(.opacity)
+    }
+}
+
+private struct PortraitVolumePanelContent: View {
+    @EnvironmentObject private var player: PlayerService
+    @StateObject private var volume = VolumeLevel()
+
+    private var displayedVolume: Double {
+        #if targetEnvironment(simulator)
+        Double(player.volume)
+        #else
+        volume.fraction
+        #endif
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
             Text("音量")
                 .font(.system(size: 13, weight: .semibold))
             Text("\(Int((displayedVolume * 100).rounded()))%")
@@ -53,11 +124,20 @@ struct PortraitVolumeButton: View {
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 14)
-        .frame(width: 112)
-        .modifier(PortraitVolumePopoverAdaptation())
+        .padding(.horizontal, 12)
+        .padding(.vertical, 12)
+        .fixedSize(horizontal: true, vertical: true)
+        .background {
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .onTapGesture {}
+        }
+        .shadow(color: .black.opacity(0.32), radius: 20, x: 0, y: 10)
     }
 
     /// 二改 beta17：音量条改为竖向圆角胶囊，向上拖动增大音量。
@@ -91,17 +171,6 @@ private final class VolumeLevel: ObservableObject {
                 guard let self else { return }
                 self.fraction = Double(AVAudioSession.sharedInstance().outputVolume)
             }
-        }
-    }
-}
-
-private struct PortraitVolumePopoverAdaptation: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 16.4, *) {
-            content.presentationCompactAdaptation(.popover)
-        } else {
-            content
         }
     }
 }

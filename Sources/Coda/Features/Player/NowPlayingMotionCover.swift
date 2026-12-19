@@ -80,8 +80,8 @@ final class MotionCoverModel: ObservableObject {
     }
 }
 
-/// Motion artwork across the top of the page, dissolving into its own colour
-/// behind the song title and the controls.
+/// 二改 beta19：全屏封面模式下的动态封面改为锁屏式满屏 aspect-fill 铺满，
+/// 不再在底部淡化回纯色，播放信息与控件叠在其上方显示。
 struct NowPlayingMotionCover: View {
     let cover: MotionCover
     let playing: Bool
@@ -89,23 +89,10 @@ struct NowPlayingMotionCover: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width
-            // Apple's phone cut is 3:4; a square video is cropped to it.
-            let height = min(width * 4 / 3, geometry.size.height)
-            ZStack(alignment: .top) {
+            ZStack {
                 cover.base
                 LoopingVideo(url: cover.url, playing: playing, onReady: onReady)
-                    .frame(width: width, height: height)
-                    .mask {
-                        LinearGradient(stops: [.init(color: .black, location: 0.58),
-                                               .init(color: .black.opacity(0.82), location: 0.70),
-                                               .init(color: .black.opacity(0.28), location: 0.85),
-                                               .init(color: .clear, location: 0.97)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                // Status bar and grabber stay visible on a bright video.
-                LinearGradient(colors: [.black.opacity(0.28), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 110)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
             }
         }
         .ignoresSafeArea()

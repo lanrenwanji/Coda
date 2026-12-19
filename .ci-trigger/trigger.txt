@@ -1,1 +1,1 @@
-2026-12-20 beta18 cover-card-fullscreen landscape-center collapsed-progress comment-order
+2026-12-20 beta19 inset-cover-card lockscreen-fullscreen compact-arrowless-volume
