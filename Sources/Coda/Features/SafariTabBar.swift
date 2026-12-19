@@ -136,12 +136,14 @@ struct SafariTabBar: View {
         HStack(spacing: 8) {
             Button(action: openNowPlaying) {
                 HStack(spacing: 8) {
-                    CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128)) {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    // 二改：移植自 coda-plugins/CodaArtRound——底栏胶囊封面为圆形，
+                    // 直径 = 胶囊高度(49) - 4 = 45pt，上下左右各留 2pt。
+                    CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(160)) {
+                        Circle()
                             .fill(Color.secondary.opacity(0.18))
                     }
-                    .frame(width: 35, height: 35)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: barHeight - 4, height: barHeight - 4)
+                    .clipShape(Circle())
 
                     VStack(alignment: .leading, spacing: 1) {
                         SafariMarqueeText(text: barTitle, fontSize: 13, weight: .semibold, color: .primary)
@@ -175,7 +177,7 @@ struct SafariTabBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
         }
-        .padding(.leading, 7)
+        .padding(.leading, 2)
         .padding(.trailing, 4)
         .frame(height: barHeight)
         .frame(maxWidth: .infinity)

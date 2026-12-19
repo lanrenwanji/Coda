@@ -72,6 +72,8 @@ struct LyraLiveActivityWidget: Widget {
             .widgetURL(URL(string: "lyra://open"))
             .keylineTint(Color.pink)
         }
+        // 二改：移植自 coda-plugins 扩展——支持 CarPlay 仪表盘小尺寸活动卡片（iOS 18+）。
+        .supplementalActivityFamilies([.small])
     }
 }
 
@@ -79,6 +81,7 @@ struct LyraLiveActivityWidget: Widget {
 
 struct LyraLockScreenCard: View {
     let state: LyraActivityAttributes.ContentState
+    @Environment(\.activityFamily) private var activityFamily
 
     private var visibleLyrics: [String] {
         guard state.showLyrics,
@@ -106,6 +109,15 @@ struct LyraLockScreenCard: View {
     }
 
     var body: some View {
+        if activityFamily == .small {
+            LyraCarPlayCard(state: state)
+        } else {
+            lockScreenBody
+        }
+    }
+
+    @ViewBuilder
+    private var lockScreenBody: some View {
         VStack(spacing: 5) {
             // 顶部：小方形封面 + 歌名 · 歌手 + 声纹
             HStack(spacing: 9) {
@@ -162,6 +174,86 @@ struct LyraLockScreenCard: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// 二改：CarPlay 仪表盘小尺寸活动卡片（移植自 coda-plugins 的 CodaPluginsLiveActivity 扩展）。
+/// 封面 + 歌名歌手 + 声纹 + 三行歌词 + 进度条；CarPlay 会禁用按钮所以不带控制条。
+struct LyraCarPlayCard: View {
+    let state: LyraActivityAttributes.ContentState
+
+    private var visibleLyrics: [String] {
+        guard state.showLyrics else { return [] }
+        return state.lyricTexts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    private var previousLyric: String? {
+        let lines = visibleLyrics
+        guard state.lyricActive - 1 >= 0, lines.indices.contains(state.lyricActive - 1), !lines[state.lyricActive - 1].isEmpty else { return nil }
+        return lines[state.lyricActive - 1]
+    }
+
+    private var activeLyric: String? {
+        let lines = visibleLyrics
+        guard lines.indices.contains(state.lyricActive), !lines[state.lyricActive].isEmpty else { return nil }
+        return lines[state.lyricActive]
+    }
+
+    private var nextLyric: String? {
+        let lines = visibleLyrics
+        guard lines.indices.contains(state.lyricActive + 1), !lines[state.lyricActive + 1].isEmpty else { return nil }
+        return lines[state.lyricActive + 1]
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 9) {
+                LyraLockArtwork(base64: state.artworkBase64, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(state.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(state.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                LyraEqualizer(levels: state.waveLevels, phase: state.wavePhase, isPlaying: state.isPlaying)
+                    .frame(width: 24, height: 18)
+            }
+            if let lyric = activeLyric {
+                VStack(spacing: 1) {
+                    Text(previousLyric ?? " ")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.50))
+                        .lineLimit(1).minimumScaleFactor(0.72)
+                        .frame(maxWidth: .infinity, minHeight: 17, alignment: .center)
+                    Text(lyric)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1).minimumScaleFactor(0.66)
+                        .frame(maxWidth: .infinity, minHeight: 22, alignment: .center)
+                    Text(nextLyric ?? " ")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.50))
+                        .lineLimit(1).minimumScaleFactor(0.72)
+                        .frame(maxWidth: .infinity, minHeight: 17, alignment: .center)
+                }
+                .multilineTextAlignment(.center)
+            } else {
+                Text(state.subtitle.isEmpty ? " " : state.subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .center)
+            }
+            LyraProgress(state: state)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
     }
 }

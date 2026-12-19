@@ -36,6 +36,24 @@ struct KaraokeGlyphRenderer {
             }.max() ?? 0
         }
 
+        /// 二改：QQ 音乐「轻盈」逐字弹跳——每个字开始演唱时先弹起放大，
+        /// 再下沉回弹并稳定（阻尼弹簧），约 0.9 秒收敛。
+        func qqBounce(at time: TimeInterval, reduced: Bool) -> (scale: CGFloat, lift: CGFloat) {
+            guard !reduced, !timings.isEmpty else { return (1, 0) }
+            let starts = timings.map { min($0.startTime, $0.syllableStartTime, $0.wordStartTime) }
+                .filter { $0 <= time }
+            guard let start = starts.max() else { return (1, 0) }
+            let t = time - start
+            guard t >= 0, t < 0.95 else { return (1, 0) }
+            let fade = max(0, min(1, (0.95 - t) / 0.15))
+            let attack = min(1, t / 0.05)
+            let env = exp(-t / 0.30)
+            let phase = 2 * Double.pi * t / 0.62
+            let scale = 1 + 0.11 * env * cos(phase) * attack * fade
+            let lift = 0.12 * env * sin(phase) * attack * fade
+            return (CGFloat(scale), CGFloat(lift))
+        }
+
         func phase(at time: TimeInterval, reduced: Bool) -> KaraokeGlyphVisualState.State {
             if timings.isEmpty { return .init(reveal: 1, lift: 0, emphasis: 0, glow: 0) }
             if time < begin { return .init(reveal: 0, lift: 0, emphasis: 0, glow: 0) }
@@ -182,6 +200,11 @@ struct KaraokeGlyphRenderer {
         let reduced = Platform.isReduceMotionEnabled
         let phases = tiles.map { tile in
             let state = tile.phase(at: time, reduced: reduced)
+            if qqEnabled {
+                let bounce = tile.qqBounce(at: time, reduced: reduced)
+                return SIMD4<Int16>([state.reveal, Double(bounce.lift), Double(bounce.scale - 1), state.glow]
+                    .map { Int16(($0 * 128).rounded()) })
+            }
             return SIMD4<Int16>([state.reveal, state.lift, state.emphasis, state.glow]
                 .map { Int16(($0 * 128).rounded()) })
         }
@@ -227,10 +250,11 @@ struct KaraokeGlyphRenderer {
         for tile in tiles where paintedRect(tile).intersects(clip) {
             let state = tile.phase(at: time, reduced: reduced)
             context.saveGState()
-            // QQ 音乐「轻盈」原版没有逐字弹跳 / 放大 / 浮动，文字位置固定，
-            // 只是已唱字从左到右变成强调色；其余样式保留原有的动效。
-            let scale = qqEnabled ? 1 : 1 + CGFloat(state.emphasis) * 0.075
-            let lift = qqEnabled ? 0 : CGFloat(state.lift) * size * 0.065
+            // 二改：QQ 音乐「轻盈」逐字弹跳——每个字唱到时弹起放大再回落稳定；
+            // 其余样式保留原有动效。
+            let bounce = qqEnabled ? tile.qqBounce(at: time, reduced: reduced) : (scale: 1, lift: 0)
+            let scale = qqEnabled ? bounce.scale : 1 + CGFloat(state.emphasis) * 0.075
+            let lift = qqEnabled ? bounce.lift * size : CGFloat(state.lift) * size * 0.065
             context.translateBy(x: tile.rect.midX, y: tile.rect.midY + lift)
             context.scaleBy(x: scale, y: scale)
             let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height / 2,
