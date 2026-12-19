@@ -16,6 +16,7 @@ struct IOSSystemVolumeSlider: View {
                 .layoutPriority(1)
             if showsLevelIcon {
                 PlayerVolumeIcon(volume: volume.fraction)
+                    .foregroundStyle(Color.primary.opacity(0.6))
             }
         }
     }
@@ -45,6 +46,11 @@ struct IOSSystemVolumeSlider: View {
 
         func updateUIView(_ view: CompactVolumeView, context: Context) {
             view.applyStyle(trackHeight: trackHeight)
+            // 二改：跟随歌词页深/浅色切换滑轨与滑块颜色。
+            let ink: UIColor = context.environment.colorScheme == .light
+                ? UIColor(red: 0.10, green: 0.28, blue: 0.40, alpha: 1)
+                : .white
+            view.applyInk(ink)
         }
 
         func sizeThatFits(_ proposal: ProposedViewSize, uiView: CompactVolumeView,
@@ -72,6 +78,7 @@ struct IOSSystemVolumeSlider: View {
         private weak var trackedSlider: UISlider?
         private var volumeObservation: NSKeyValueObservation?
         private var lastSliderChange = Date.distantPast
+        private var ink: UIColor = .white
 
         init(trackHeight: CGFloat) {
             self.trackHeight = trackHeight
@@ -112,14 +119,22 @@ struct IOSSystemVolumeSlider: View {
             updateRail()
         }
 
-        func applyStyle(trackHeight: CGFloat) {
+        func applyInk(_ color: UIColor) {
+            guard color != ink else { return }
+            ink = color
+            trackLayer.backgroundColor = color.withAlphaComponent(NowPlayingSliderStyle.trackOpacity).cgColor
+            fillLayer.backgroundColor = color.cgColor
+            applyStyle(trackHeight: trackHeight, force: true)
+        }
+
+        func applyStyle(trackHeight: CGFloat, force: Bool = false) {
             let height = max(1, trackHeight)
-            guard styledTrackHeight != height else { return }
+            guard force || styledTrackHeight != height else { return }
             styledTrackHeight = height
             self.trackHeight = height
             let clearTrack = Self.clearTrackImage()
-            let thumb = Self.thumbImage(visible: true)
-            let hiddenThumb = Self.thumbImage(visible: false)
+            let thumb = Self.thumbImage(visible: true, ink: ink)
+            let hiddenThumb = Self.thumbImage(visible: false, ink: ink)
             for state: UIControl.State in [.normal, .highlighted, .disabled] {
                 setMinimumVolumeSliderImage(clearTrack, for: state)
                 setMaximumVolumeSliderImage(clearTrack, for: state)
@@ -184,7 +199,7 @@ struct IOSSystemVolumeSlider: View {
                 .resizableImage(withCapInsets: UIEdgeInsets(top: 0, left: 1, bottom: 0, right: 1))
         }
 
-        private static func thumbImage(visible: Bool) -> UIImage {
+        private static func thumbImage(visible: Bool, ink: UIColor) -> UIImage {
             let diameter = NowPlayingSliderStyle.draggingThumbDiameter
             let inset = thumbInset
             let size = CGSize(width: diameter + inset * 2, height: diameter + inset * 2)
@@ -194,7 +209,7 @@ struct IOSSystemVolumeSlider: View {
                     offset: CGSize(width: 0, height: NowPlayingSliderStyle.thumbShadowOffset),
                     blur: NowPlayingSliderStyle.thumbShadowRadius,
                     color: UIColor.black.withAlphaComponent(NowPlayingSliderStyle.thumbShadowOpacity).cgColor)
-                UIColor.white.setFill()
+                ink.setFill()
                 UIBezierPath(ovalIn: CGRect(x: inset, y: inset, width: diameter, height: diameter)).fill()
             }
         }

@@ -123,7 +123,7 @@ struct IOSNowPlayingPresentation<Content: View>: View {
 
     private var indicator: some View {
         Capsule()
-            .fill(.white.opacity(UIDevice.current.userInterfaceIdiom == .pad ? 0.38 : 0.52))
+            .fill(Color(red: 0.55, green: 0.62, blue: 0.68).opacity(UIDevice.current.userInterfaceIdiom == .pad ? 0.50 : 0.68))
             .frame(width: UIDevice.current.userInterfaceIdiom == .pad ? 44 : NowPlayingPresentationMetrics.indicatorWidth,
                    height: NowPlayingPresentationMetrics.indicatorHeight)
             .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 1 : NowPlayingPresentationMetrics.indicatorTopSpacing)

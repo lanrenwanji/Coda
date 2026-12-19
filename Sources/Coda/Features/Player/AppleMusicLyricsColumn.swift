@@ -139,7 +139,8 @@ struct AppleMusicLyricsColumn: View {
                                 isSeekTarget: seekFeedback?.index == index,
                                 fontSize: fontSize,
                                 viewportHeight: viewport.size.height,
-                                qq: settings.lyricStyle == .qq,
+                                qq: settings.lyricStyle.isQQ,
+                                qqLight: settings.lyricStyle == .qqLight,
                                 qqTint: artworkTint,
                                 qqEndTime: qqLineEnd(after: index, line: line)
                             ) {
@@ -824,6 +825,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     let fontSize: CGFloat
     let viewportHeight: CGFloat
     let qq: Bool
+    let qqLight: Bool
     let qqTint: Color?
     let qqEndTime: TimeInterval?
     let seek: () -> Void
@@ -838,7 +840,8 @@ private struct AppleMusicLyricRow: View, Equatable {
             && lhs.visualDistance == rhs.visualDistance && lhs.isBrowsing == rhs.isBrowsing
             && lhs.isSeekTarget == rhs.isSeekTarget && lhs.fontSize == rhs.fontSize
             && lhs.viewportHeight == rhs.viewportHeight
-            && lhs.qq == rhs.qq && lhs.qqTint == rhs.qqTint && lhs.qqEndTime == rhs.qqEndTime
+            && lhs.qq == rhs.qq && lhs.qqLight == rhs.qqLight
+            && lhs.qqTint == rhs.qqTint && lhs.qqEndTime == rhs.qqEndTime
     }
 
     // Both blur and opacity have reached their limits by six rows away.
@@ -848,9 +851,18 @@ private struct AppleMusicLyricRow: View, Equatable {
         if isActive || isSeekTarget { return 1 }
         if isBrowsing || contrast == .increased { return 0.72 }
         if qq {
-            return distance < 0 ? 0.20 : max(0.20, 0.48 - Double(abs(distance)) * 0.045)
+            let d = abs(distance)
+            if d <= 1 { return distance < 0 ? 0.50 : 0.44 }
+            return max(0.14, 0.38 - Double(d - 1) * 0.055)
         }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
+    }
+
+    /// 二改：QQ 音乐轻盈样式的底色（深色为雾蓝白，浅色为深墨蓝）。
+    private var ink: Color {
+        if qqLight { return Color(red: 0.10, green: 0.28, blue: 0.40) }
+        if qq { return Color(red: 0.80, green: 0.90, blue: 0.97) }
+        return .white
     }
 
     /// 二改：QQ 音乐风格当前行明显放大，其余行更小。
@@ -882,7 +894,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     }
 
     private var annotationColor: Color {
-        .white.opacity(isActive ? 0.76 : 0.25)
+        ink.opacity(isActive ? 0.76 : 0.25)
     }
 
     @ViewBuilder
@@ -906,7 +918,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                     size: fontSize * 0.62, weight: .semibold,
                     verbatim: settings.verbatimLyrics, inactiveOpacity: 1,
                     aurora: settings.lyricStyle == .aurora,
-                    qq: qq, qqTint: qqTint, qqEndTime: qqEndTime
+                    qq: qq, qqLight: qqLight, qqTint: qqTint, qqEndTime: qqEndTime
                 )
                 .opacity(0.78)
                 if settings.showLyricsTranslation, let translation = background.translation {
@@ -930,7 +942,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                     line: line, isActive: isActive, size: fontSize, weight: .bold,
                     verbatim: settings.verbatimLyrics, inactiveOpacity: 1,
                     aurora: settings.lyricStyle == .aurora,
-                    qq: qq, qqTint: qqTint, qqEndTime: qqEndTime
+                    qq: qq, qqLight: qqLight, qqTint: qqTint, qqEndTime: qqEndTime
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
@@ -941,7 +953,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                 }
                 backgroundVocal
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(ink)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -951,7 +963,8 @@ private struct AppleMusicLyricRow: View, Equatable {
             // A transparent shadow still costs an offscreen pass per visible row.
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
-            .shadow(color: .white.opacity(glows ? (qq ? 0.18 : 0.14) : 0), radius: glows ? (qq ? 14 : 12) : 0)
+            .shadow(color: qqLight ? .clear : (qq ? Color(red: 0.30, green: 0.74, blue: 1.0).opacity(glows ? 0.22 : 0) : Color.white.opacity(glows ? 0.14 : 0)),
+                    radius: glows ? (qq ? 14 : 12) : 0)
             .animation(reduceMotion ? nil : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
                        value: opacity)
             .blur(radius: blur)
@@ -977,7 +990,7 @@ private struct LyricPressButtonStyle: ButtonStyle {
         configuration.label
             .background {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(.white.opacity(configuration.isPressed || isSeekTarget ? 0.12 : 0))
+                    .fill(Color.primary.opacity(configuration.isPressed || isSeekTarget ? 0.12 : 0))
                     // Flush columns have no horizontal gutter: expanding the
                     // background there cuts its rounded corners off at the viewport.
                     .padding(.horizontal, flushPanelEdges ? 0 : -8)

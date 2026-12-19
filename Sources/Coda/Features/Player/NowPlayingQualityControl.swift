@@ -83,7 +83,7 @@ struct NowPlayingQualityControl: View {
         } label: {
             HStack(spacing: 4) {
                 if player.isSwitchingAudioQuality {
-                    ProgressView().controlSize(.mini).tint(.white)
+                    ProgressView().controlSize(.mini).tint(Color.primary)
                 } else if let badgeQuality,
                           [AudioQuality.lossless, .hires, .jyeffect, .sky, .jymaster].contains(badgeQuality) {
                     QualityWaveMark()
@@ -94,11 +94,11 @@ struct NowPlayingQualityControl: View {
                     .lineLimit(1)
             }
             .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.70))
+            .foregroundStyle(Color.primary.opacity(0.70))
             .padding(.horizontal, 7)
             .frame(height: 21)
             .overlay {
-                Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75)
+                Capsule().strokeBorder(Color.primary.opacity(0.28), lineWidth: 0.75)
             }
             .fixedSize(horizontal: true, vertical: false)
             // Taps count only on the drawn capsule, not the wider slot.
@@ -160,11 +160,11 @@ private struct AutoMixStatusPill: View {
                 .frame(minWidth: 24, alignment: .trailing)
         }
         .font(.system(size: 10.5, weight: .medium))
-        .foregroundStyle(.white.opacity(0.86))
+        .foregroundStyle(Color.primary.opacity(0.86))
         .padding(.horizontal, 8)
         .frame(height: 21)
-        .background(Capsule().fill(.white.opacity(0.16)))
-        .overlay { Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75) }
+        .background(Capsule().fill(Color.primary.opacity(0.12)))
+        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.28), lineWidth: 0.75) }
         .fixedSize(horizontal: true, vertical: false)
         .frame(maxWidth: .infinity, minHeight: 24)
         .allowsHitTesting(false)
@@ -190,8 +190,8 @@ private struct AutoMixProgressBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.25))
-                Capsule().fill(.white.opacity(0.9))
+                Capsule().fill(Color.primary.opacity(0.25))
+                Capsule().fill(Color.primary.opacity(0.9))
                     .frame(width: geo.size.width * min(max(fraction, 0), 1))
             }
         }

@@ -106,9 +106,26 @@ struct LyraLockScreenCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
+            // 顶部：小方形封面 + 歌名 · 歌手 + 声纹
+            HStack(spacing: 8) {
+                LyraLockArtwork(base64: state.artworkBase64, size: 24)
+                Text(state.subtitle.isEmpty ? state.title : "\(state.title) · \(state.subtitle)")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                Spacer(minLength: 4)
+                LyraEqualizer(
+                    levels: state.waveLevels,
+                    phase: state.wavePhase,
+                    isPlaying: state.isPlaying
+                )
+                .frame(width: 20, height: 16)
+            }
+
+            // 中下部：居中三行歌词（上一句 / 当前句 / 下一句），与实时活动插件一致
             if let lyric = activeLyric {
-                // 二改：与播放页同步的三行歌词（上一句 / 当前句 / 下一句）。
                 VStack(spacing: 2) {
                     if let previous = previousLyric {
                         Text(previous)
@@ -118,21 +135,12 @@ struct LyraLockScreenCard: View {
                             .minimumScaleFactor(0.75)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
-                    HStack(spacing: 6) {
-                        Spacer(minLength: 0)
-                        Text(lyric)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.72)
-                        LyraEqualizer(
-                            levels: state.waveLevels,
-                            phase: state.wavePhase,
-                            isPlaying: state.isPlaying
-                        )
-                        .frame(width: 16, height: 14)
-                        Spacer(minLength: 0)
-                    }
+                    Text(lyric)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.68)
+                        .frame(maxWidth: .infinity, alignment: .center)
                     if let next = nextLyric {
                         Text(next)
                             .font(.system(size: 13))
@@ -142,30 +150,48 @@ struct LyraLockScreenCard: View {
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
                 }
-                Text("\(state.title) · \(state.subtitle)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            } else {
-                Text(state.title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                .multilineTextAlignment(.center)
+                .padding(.top, 2)
+            } else if !state.subtitle.isEmpty {
                 Text(state.subtitle)
                     .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(.white.opacity(0.62))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .center)
             }
-
-            LyraProgress(state: state)
-            LyraControls(state: state, compact: false)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// 锁屏卡片顶部的小方形封面。
+struct LyraLockArtwork: View {
+    let base64: String?
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let base64, let data = Data(base64Encoded: base64), let image = UIImage(data: data) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(
+                        colors: [Color(red: 0.96, green: 0.46, blue: 0.64), Color(red: 0.46, green: 0.36, blue: 0.9)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    Image(systemName: "music.note")
+                        .font(.system(size: size * 0.45, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 }
 

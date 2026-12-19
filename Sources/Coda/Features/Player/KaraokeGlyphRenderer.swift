@@ -91,17 +91,19 @@ struct KaraokeGlyphRenderer {
     private var size: CGFloat = 0
     /// 二改：网易云「流光渐变」歌词开关。
     private var auroraEnabled = false
-    /// 二改：QQ 音乐歌词效果开关与封面主色。
+    /// 二改：QQ 音乐歌词效果开关、浅色轻盈标记与封面主色。
     private var qqEnabled = false
+    private var qqLightEnabled = false
     private var qqTint: LyricTintRGB?
 
     mutating func update(line: LyricLine, words: [LyricWord], segments: [RubySegment],
                          style: RubyAttributedString.Style, aurora: Bool = false,
-                         qq: Bool = false, qqTint: LyricTintRGB? = nil,
+                         qq: Bool = false, qqLight: Bool = false, qqTint: LyricTintRGB? = nil,
                          qqEndTime: TimeInterval? = nil) {
-        if auroraEnabled != aurora || qqEnabled != qq || self.qqTint != qqTint {
+        if auroraEnabled != aurora || qqEnabled != qq || qqLightEnabled != qqLight || self.qqTint != qqTint {
             auroraEnabled = aurora
             qqEnabled = qq
+            qqLightEnabled = qqLight
             self.qqTint = qqTint
             lastPhases = []
         }
@@ -219,7 +221,7 @@ struct KaraokeGlyphRenderer {
         let reduced = Platform.isReduceMotionEnabled
         let clip = context.boundingBoxOfClipPath
         let auroraGradient = auroraEnabled ? Self.auroraGradient(at: time) : nil
-        let qqGradient = qqEnabled ? Self.qqGradient(tint: qqTint) : nil
+        let qqGradient = qqEnabled ? Self.qqGradient(light: qqLightEnabled) : nil
         let auroraStart = CGPoint(x: bounds.minX - size * 0.35, y: bounds.midY)
         let auroraEnd = CGPoint(x: bounds.maxX + size * 0.35, y: bounds.midY)
         for tile in tiles where paintedRect(tile).intersects(clip) {
@@ -376,46 +378,18 @@ struct KaraokeGlyphRenderer {
         return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
     }
 
-    /// 二改：QQ 音乐已唱渐变。取封面主色并提亮到可读，灰/黑封面退回避开默认冰蓝。
-    private static func qqGradient(tint: LyricTintRGB?) -> CGGradient? {
-        var core = LyricTintRGB(r: 0.55, g: 0.86, b: 1.0)
-        if let tint {
-            let maxC = max(tint.r, tint.g, tint.b)
-            let minC = min(tint.r, tint.g, tint.b)
-            let saturation = maxC > 0 ? (maxC - minC) / maxC : 0
-            if saturation > 0.12, maxC > 0.05 {
-                core = tint
-                let lum = 0.2126 * core.r + 0.7152 * core.g + 0.0722 * core.b
-                if lum < 0.55 {
-                    let lift = (0.62 - lum) / max(1 - lum, 0.001)
-                    core.r += (1 - core.r) * lift
-                    core.g += (1 - core.g) * lift
-                    core.b += (1 - core.b) * lift
-                }
-            }
-        }
-        func mix(_ amount: CGFloat) -> CGColor? {
-            CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [
-                core.r + (1 - core.r) * amount,
-                core.g + (1 - core.g) * amount,
-                core.b + (1 - core.b) * amount,
-                1,
-            ])
-        }
-        // 提亮后再把色度拉高，避免深色封面被提亮成灰蓝一片。
-        let lum = 0.2126 * core.r + 0.7152 * core.g + 0.0722 * core.b
-        let boost: CGFloat = 1.55
-        core.r = min(1, max(0, lum + (core.r - lum) * boost))
-        core.g = min(1, max(0, lum + (core.g - lum) * boost))
-        core.b = min(1, max(0, lum + (core.b - lum) * boost))
-        let peak = max(core.r, core.g, core.b, 0.001)
-        core.r = min(1, core.r / peak)
-        core.g = min(1, core.g / peak)
-        core.b = min(1, core.b / peak)
-        guard let light = mix(0.40), let mid = mix(0.06), let tail = mix(0.22) else { return nil }
+    /// 二改：QQ 音乐「深色轻盈 / 浅色轻盈」当前行固定蓝系渐变。
+    /// 深色轻盈：冰白蓝 → 明亮天蓝；浅色轻盈：深墨蓝 → 湖蓝。
+    private static func qqGradient(light: Bool) -> CGGradient? {
         let space = CGColorSpaceCreateDeviceRGB()
-        let colors: [CGColor] = [light, mid, tail, light]
-        let locations: [CGFloat] = [0, 0.38, 0.72, 1]
+        let stops: [(CGFloat, CGFloat, CGFloat)] = light
+            ? [(0.05, 0.20, 0.32), (0.06, 0.38, 0.58), (0.10, 0.60, 0.84), (0.06, 0.38, 0.58)]
+            : [(0.84, 0.95, 1.00), (0.31, 0.76, 1.00), (0.58, 0.88, 1.00), (0.31, 0.76, 1.00)]
+        let colors = stops.compactMap {
+            CGColor(colorSpace: space, components: [$0.0, $0.1, $0.2, 1])
+        }
+        guard colors.count == 4 else { return nil }
+        let locations: [CGFloat] = [0, 0.35, 0.70, 1]
         return CGGradient(colorsSpace: space, colors: colors as CFArray, locations: locations)
     }
 

@@ -1037,7 +1037,7 @@ struct PlayerTransportControls: View {
 }
 
 enum PlayerControlAppearance {
-    static let tint: Color = .white
+    static let tint: Color = .primary
     static let barTint: Color = .primary
 }
 

@@ -203,9 +203,10 @@ enum PlaybackQualityLevel: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// 二改：底栏样式（原始版本 / Safari 风格）。
-/// 二改：播放页歌词样式（QQ 音乐 / 网易云「流光渐变」/ 经典纯白逐字）。
+/// 二改：播放页歌词样式（QQ 音乐「深色轻盈 / 浅色轻盈」/ 网易云「流光渐变」/ 经典纯白逐字）。
 enum LyraLyricStyle: String, CaseIterable, Identifiable {
-    case qq
+    case qqDark = "qqDark"
+    case qqLight = "qqLight"
     case aurora
     case classic
 
@@ -213,11 +214,14 @@ enum LyraLyricStyle: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .qq: return "QQ音乐"
+        case .qqDark: return "深色轻盈"
+        case .qqLight: return "浅色轻盈"
         case .aurora: return "流光渐变"
         case .classic: return "经典"
         }
     }
+
+    var isQQ: Bool { self == .qqDark || self == .qqLight }
 }
 
 enum LyraBottomBarStyle: String, CaseIterable, Identifiable {
@@ -605,12 +609,19 @@ final class SettingsManager: ObservableObject {
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         bottomBarStyle = defaults.string(forKey: Keys.lyraBottomBarStyle).flatMap(LyraBottomBarStyle.init) ?? .original
-        lyricStyle = defaults.string(forKey: Keys.lyraLyricStyle).flatMap(LyraLyricStyle.init) ?? .qq
+        let storedLyricStyle = defaults.string(forKey: Keys.lyraLyricStyle)
+        if let parsed = storedLyricStyle.flatMap(LyraLyricStyle.init) {
+            lyricStyle = parsed
+        } else if storedLyricStyle == "qq" {
+            // 旧版本保存的「QQ音乐」迁移到「深色轻盈」。
+            lyricStyle = .qqDark
+        } else {
+            lyricStyle = .qqDark
+        }
         // 1.3.4：首次升级默认切到 QQ 音乐歌词效果；用户之后仍可在设置里改回其它样式。
         if !defaults.bool(forKey: Keys.lyraQQDefault) {
-            if defaults.string(forKey: Keys.lyraLyricStyle) == nil
-                || defaults.string(forKey: Keys.lyraLyricStyle) == LyraLyricStyle.aurora.rawValue {
-                lyricStyle = .qq
+            if storedLyricStyle == nil || storedLyricStyle == LyraLyricStyle.aurora.rawValue {
+                lyricStyle = .qqDark
             }
             defaults.set(true, forKey: Keys.lyraQQDefault)
         }

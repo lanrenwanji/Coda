@@ -109,6 +109,13 @@ struct NowPlayingView: View {
             // stretch the ZStack and push the corner overlays off-screen.
             .frame(width: geo.size.width)
             .environment(\.playlistPanelSelected, playlistTrack != nil)
+            .environment(\.colorScheme,
+                isQQLyricPageActive(size: geo.size) && settings.lyricStyle == .qqLight ? .light : .dark)
+            #if os(iOS)
+            // 浅色轻盈歌词页使用浅色状态栏；其余页面保持深色。
+            .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil
+                : (isQQLyricPageActive(size: geo.size) && settings.lyricStyle == .qqLight ? .light : .dark))
+            #endif
             #if os(macOS)
             .overlay(alignment: .top) {
                 DesktopPlayerHandle(close: close)
@@ -117,12 +124,7 @@ struct NowPlayingView: View {
             #endif
 
         }
-        #if os(iOS)
-        // The iPad player is an overlay. A preferredColorScheme would escape
-        // to the app window, then flip the browsing page when this view exits.
-        .environment(\.colorScheme, .dark)
-        .preferredColorScheme(UIDevice.current.userInterfaceIdiom == .pad ? nil : .dark)
-        #else
+        #if os(macOS)
         .environment(\.colorScheme, .dark)
         #endif
         #if os(iOS)
@@ -206,31 +208,46 @@ struct NowPlayingView: View {
         #endif
     }
 
-    private func backdrop(size: CGSize) -> some View {
+    /// 二改：当前是否处于 QQ 音乐「深色轻盈 / 浅色轻盈」歌词页。
+    private func isQQLyricPageActive(size: CGSize) -> Bool {
+        guard settings.lyricStyle.isQQ, iPadPanel == .lyrics, playlistTrack == nil else { return false }
         #if os(iOS)
-        let immersive = showsMotionCover(size: size)
-        #else
-        let immersive = false
+        if usesPortraitLayout(size: size) { return !portraitShowsArtwork }
         #endif
-        // The flowing background rests while the motion cover hides it.
-        return NowPlayingFluidBackground(artwork: artworkImage, artworkKey: player.currentTrack?.album.picUrl,
-                                         colors: colors, playing: player.isPlaying && !immersive)
-            .environment(\.colorScheme, backgroundColorScheme)
+        return true
+    }
+
+    @ViewBuilder
+    private func backdrop(size: CGSize) -> some View {
+        if isQQLyricPageActive(size: size) {
+            QQLyricBackdrop(light: settings.lyricStyle == .qqLight)
+                .transition(.opacity)
+        } else {
             #if os(iOS)
-            .overlay {
-                if let cover = motionCover.cover, usesPortraitLayout(size: size) {
-                    // Mounted but paused behind the lyrics, so returning to the
-                    // artwork shows a frame at once.
-                    NowPlayingMotionCover(cover: cover, playing: immersive && player.isPlaying && player.showNowPlaying,
-                                          onReady: { motionCover.markReady(cover) })
-                        .opacity(immersive ? 1 : 0)
-                        .animation(.easeInOut(duration: 0.45), value: immersive)
-                        .id(cover.url)
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeInOut(duration: 0.45), value: motionCover.cover)
+            let immersive = showsMotionCover(size: size)
+            #else
+            let immersive = false
             #endif
+            // The flowing background rests while the motion cover hides it.
+            NowPlayingFluidBackground(artwork: artworkImage, artworkKey: player.currentTrack?.album.picUrl,
+                                      colors: colors, playing: player.isPlaying && !immersive)
+                .environment(\.colorScheme, backgroundColorScheme)
+                #if os(iOS)
+                .overlay {
+                    if let cover = motionCover.cover, usesPortraitLayout(size: size) {
+                        // Mounted but paused behind the lyrics, so returning to the
+                        // artwork shows a frame at once.
+                        NowPlayingMotionCover(cover: cover, playing: immersive && player.isPlaying && player.showNowPlaying,
+                                              onReady: { motionCover.markReady(cover) })
+                            .opacity(immersive ? 1 : 0)
+                            .animation(.easeInOut(duration: 0.45), value: immersive)
+                            .id(cover.url)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.45), value: motionCover.cover)
+                #endif
+        }
     }
 
     #if os(iOS)
@@ -869,7 +886,7 @@ struct NowPlayingView: View {
                 Text("暂无歌词")
                     .font(.subheadline)
             }
-            .foregroundStyle(.white.opacity(0.5))
+            .foregroundStyle(Color.primary.opacity(0.5))
         }
     }
 
@@ -1150,11 +1167,11 @@ struct NowPlayingView: View {
                         .font(.system(size: 20, weight: .medium))
                 }
             }
-                .foregroundStyle(.white.opacity(selected ? 1 : 0.65))
+                .foregroundStyle(Color.primary.opacity(selected ? 1 : 0.65))
                 .frame(width: 44, height: 44)
                 .background {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(.white.opacity(selected ? 0.16 : 0))
+                        .fill(Color.primary.opacity(selected ? 0.16 : 0))
                         .padding(3)
                 }
                 .contentShape(Rectangle())
@@ -1225,7 +1242,7 @@ struct NowPlayingView: View {
             PlayerVolumeIcon(volume: Double(player.volume))
             #endif
         }
-        .foregroundStyle(.white.opacity(0.6))
+        .foregroundStyle(Color.primary.opacity(0.6))
         .frame(height: rowHeight)
     }
 
@@ -1362,32 +1379,32 @@ struct NowPlayingView: View {
             VStack(spacing: 10) {
                 Image(systemName: "music.quarternote.3")
                     .font(.system(size: 36, weight: .light))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(Color.primary.opacity(0.4))
                 Text("纯音乐，请欣赏")
                     .font(.system(size: 15))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.primary.opacity(0.6))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if player.lyrics != nil {
             Text("暂无歌词")
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.primary.opacity(0.6))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: Theme.Spacing.control) {
                 #if os(iOS)
                 if player.lyricsLoadFailed {
                     Text("歌词加载失败")
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.primary.opacity(0.6))
                     Button("重新加载") {
                         Task { await player.loadCurrentLyricsIfNeeded() }
                     }
                     .buttonStyle(.bordered)
-                    .tint(.white)
+                    .tint(Color.primary)
                 } else {
-                    ProgressView().controlSize(.small).tint(.white)
+                    ProgressView().controlSize(.small).tint(Color.primary)
                 }
                 #else
-                ProgressView().controlSize(.small).tint(.white)
+                ProgressView().controlSize(.small).tint(Color.primary)
                 #endif
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1397,6 +1414,38 @@ struct NowPlayingView: View {
 
 }
 
+
+/// 二改：QQ 音乐「深色轻盈 / 浅色轻盈」歌词页背景。
+private struct QQLyricBackdrop: View {
+    let light: Bool
+
+    var body: some View {
+        ZStack {
+            if light {
+                LinearGradient(
+                    colors: [Color(red: 0.91, green: 0.97, blue: 1.00),
+                             Color(red: 0.88, green: 0.96, blue: 1.00),
+                             Color(red: 0.82, green: 0.94, blue: 0.99)],
+                    startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [Color(red: 0.72, green: 0.92, blue: 1.00).opacity(0.90), .clear],
+                               center: .topTrailing, startRadius: 10, endRadius: 380)
+                RadialGradient(colors: [Color(red: 0.98, green: 0.995, blue: 1.00).opacity(0.95), .clear],
+                               center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: 330)
+            } else {
+                LinearGradient(
+                    colors: [Color(red: 0.05, green: 0.15, blue: 0.24),
+                             Color(red: 0.05, green: 0.20, blue: 0.31),
+                             Color(red: 0.04, green: 0.31, blue: 0.41)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [Color(red: 0.20, green: 0.60, blue: 0.80).opacity(0.40), .clear],
+                               center: .topLeading, startRadius: 20, endRadius: 440)
+                RadialGradient(colors: [Color(red: 0.10, green: 0.48, blue: 0.68).opacity(0.45), .clear],
+                               center: .bottomTrailing, startRadius: 20, endRadius: 480)
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
 
 /// The main lyric line. Renders karaoke-style per-character highlighting from
 /// verbatim (`yrc`) timings, driven live by the player, when the line is active
@@ -1413,8 +1462,9 @@ struct LyricMainText: View {
     var inactiveOpacity: Double = 0.45
     /// 二改：网易云「流光渐变」歌词。
     var aurora: Bool = false
-    /// 二改：QQ 音乐歌词效果（封面主色渐变 + 放大当前行）。
+    /// 二改：QQ 音乐歌词效果（深色/浅色轻盈渐变 + 放大当前行）。
     var qq: Bool = false
+    var qqLight: Bool = false
     var qqTint: Color? = nil
     var qqEndTime: TimeInterval? = nil
 
@@ -1428,16 +1478,19 @@ struct LyricMainText: View {
         // modes: SwiftUI's Text may wrap elsewhere, so the line would rewrap
         // when it activates. The resting ink also keeps one color; brightening
         // it while it fades out would flash the unsung words.
+        let ink: Color = qqLight
+            ? Color(red: 0.10, green: 0.28, blue: 0.40)
+            : (qq ? Color(red: 0.80, green: 0.90, blue: 0.97) : .white)
         LyricText(
             line: line, size: size, weight: weight,
-            color: .white.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
+            color: ink.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
             coreTextLayout: wordTimed
         )
         .opacity(karaoke ? 0 : 1)
         .overlay(alignment: .topLeading) {
             if karaoke {
                 ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight, aurora: auroraActive,
-                                       qq: qqActive, qqTint: qqTint, qqEndTime: qqEndTime)
+                                       qq: qqActive, qqLight: qqLight, qqTint: qqTint, qqEndTime: qqEndTime)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -1472,6 +1525,7 @@ private struct ActiveKaraokeLyricText: View {
     let weight: Font.Weight
     var aurora: Bool = false
     var qq: Bool = false
+    var qqLight: Bool = false
     var qqTint: Color? = nil
     var qqEndTime: TimeInterval? = nil
     @EnvironmentObject private var player: PlayerService
@@ -1498,7 +1552,8 @@ private struct ActiveKaraokeLyricText: View {
         // playback tick or re-lays out LazyVStack during a karaoke wipe.
         KaraokeLyricLine(
             line: line, words: words, size: size, weight: weight,
-            aurora: aurora, qq: qq, qqTint: qqTint, qqEndTime: qqEndTime,
+            color: qqLight ? Color(red: 0.10, green: 0.28, blue: 0.40) : .white,
+            aurora: aurora, qq: qq, qqLight: qqLight, qqTint: qqTint, qqEndTime: qqEndTime,
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation
         )
@@ -1579,14 +1634,14 @@ private struct NowPlayingTrackInfoRow: View {
             HStack(spacing: 6) {
                 Text(player.currentTrack?.name ?? "")
                     .font(titleFont)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
             }
             if let track = player.currentTrack {
                 NowPlayingTrackDestinationLinks(
                     track: track,
                     font: subtitleFont,
-                    color: .white.opacity(0.62),
+                    color: Color.primary.opacity(0.62),
                     onOpenDestination: onOpenDestination
                 )
             }
@@ -1600,7 +1655,7 @@ private struct NowPlayingTrackInfoRow: View {
     /// opens every playlist of the user's, 「我喜欢」 included.
     private func favoriteButton(for track: Track) -> some View {
         PlayerFavoriteButton(
-            track: track, size: 22, side: 44, tint: .white,
+            track: track, size: 22, side: 44, tint: Color.primary,
             isSelected: playlistPanelSelected || showAddToPlaylist,
             onOpen: { if let onAddToPlaylist { onAddToPlaylist() } else { showAddToPlaylist = true } }
         )
@@ -1611,7 +1666,7 @@ private struct NowPlayingTrackInfoRow: View {
 struct NowPlayingTrackMoreMenu: View {
     @EnvironmentObject private var player: PlayerService
     let track: Track
-    var tint: Color = .white
+    var tint: Color = .primary
     var accessibilityID = "immersiveMoreMenu"
     var showsLyricsAdjustment = true
     var showsPlaybackControls = false
@@ -1676,8 +1731,7 @@ struct NowPlayingTrackMoreMenu: View {
             moreButtonLabel
         }
         .menuOrder(.fixed)
-        .tint(.white)
-        .preferredColorScheme(.dark)
+        .tint(Color.primary)
         .buttonStyle(.pressable)
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
@@ -1923,7 +1977,7 @@ struct NowPlayingScrubber: View {
     var showsRemainingTime = false
     var rowHeight: CGFloat = 44
     var trackHeight: CGFloat = NowPlayingSliderStyle.trackHeight
-    var tint: Color = .white
+    var tint: Color = .primary
     var showsQualityControl = true
     var alignsWithTrackSummary = false
     @EnvironmentObject private var player: PlayerService

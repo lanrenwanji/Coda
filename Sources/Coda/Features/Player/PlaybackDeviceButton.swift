@@ -10,7 +10,7 @@ import SwiftUI
 /// and AirPlay. The picker covers the full label's tap area.
 struct CurrentPlaybackDeviceButton: View {
     var showsName = true
-    var tint: Color = .white.opacity(0.85)
+    var tint: Color = Color.primary.opacity(0.85)
     var iconSize: CGFloat = 19
     var controlWidth: CGFloat = 44
     var controlHeight: CGFloat = 44
@@ -508,7 +508,7 @@ enum SoundSettings {
 /// Same device-and-name utility row as iPad, backed by the Mac audio engine.
 struct CurrentPlaybackDeviceButton: View {
     var showsName = true
-    var tint: Color = .white.opacity(0.85)
+    var tint: Color = Color.primary.opacity(0.85)
     var iconSize: CGFloat = 19
     var controlWidth: CGFloat = 44
     var controlHeight: CGFloat = 44
