@@ -227,13 +227,15 @@ struct KaraokeGlyphRenderer {
         for tile in tiles where paintedRect(tile).intersects(clip) {
             let state = tile.phase(at: time, reduced: reduced)
             context.saveGState()
-            let scale = 1 + CGFloat(state.emphasis) * 0.075
-            let lift = CGFloat(state.lift) * size * 0.065
+            // QQ 音乐「轻盈」原版没有逐字弹跳 / 放大 / 浮动，文字位置固定，
+            // 只是已唱字从左到右变成强调色；其余样式保留原有的动效。
+            let scale = qqEnabled ? 1 : 1 + CGFloat(state.emphasis) * 0.075
+            let lift = qqEnabled ? 0 : CGFloat(state.lift) * size * 0.065
             context.translateBy(x: tile.rect.midX, y: tile.rect.midY + lift)
             context.scaleBy(x: scale, y: scale)
             let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height / 2,
                               width: tile.rect.width, height: tile.rect.height)
-            context.setAlpha(qqEnabled ? (qqLightEnabled ? 0.38 : 0.56) : 0.28)
+            context.setAlpha(qqEnabled ? (qqLightEnabled ? 0.55 : 0.86) : 0.28)
             context.draw(tile.image, in: rect)
             if state.reveal > 0 {
                 let glow = state.glow > 0.004
@@ -271,18 +273,14 @@ struct KaraokeGlyphRenderer {
                     context.setBlendMode(.normal)
                     context.endTransparencyLayer()
                 } else if let qqGradient {
-                    // 二改：QQ 音乐——未唱部分半透明白字，已唱部分高亮渐变扫过。
-                    let layerRect = (glowRect ?? rect).union(rect)
-                    context.beginTransparencyLayer(in: layerRect, auxiliaryInfo: nil)
-                    if let glow, let glowRect {
-                        context.setAlpha(CGFloat(state.glow * 0.75))
-                        context.draw(glow.image, in: glowRect)
-                    }
+                    // 二改：QQ 音乐「轻盈」——不发光、不弹跳，未唱部分保持白字，
+                    // 已唱部分按字从左到右干脆地填成专辑强调色。
+                    context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
                     context.setAlpha(1)
                     context.draw(tile.image, in: rect)
                     if state.reveal < 1 {
                         context.setBlendMode(.destinationIn)
-                        let feather = min(rect.width * 0.45, size * 0.22)
+                        let feather = min(rect.width * 0.12, size * 0.045)
                         let front = rect.minX - feather + (rect.width + 2 * feather) * state.reveal
                         context.drawLinearGradient(Self.wipeGradient,
                             start: CGPoint(x: front - feather, y: 0), end: CGPoint(x: front + feather, y: 0),
@@ -384,10 +382,10 @@ struct KaraokeGlyphRenderer {
         let space = CGColorSpaceCreateDeviceRGB()
         func clamp(_ v: CGFloat) -> CGFloat { min(1, max(0, v)) }
         // QQ 原版「轻盈」使用专辑强调色（偏暖橙/琥珀）；封面本身过灰过暗时退回暖橙。
-        var r = tint?.r ?? 0.98, g = tint?.g ?? 0.62, b = tint?.b ?? 0.22
+        var r = tint?.r ?? 0.96, g = tint?.g ?? 0.61, b = tint?.b ?? 0.14
         let rawMax = max(r, max(g, b)), rawMin = min(r, min(g, b))
         if rawMax - rawMin < 0.18 || rawMax < 0.10 {
-            r = 0.98; g = 0.62; b = 0.22
+            r = 0.96; g = 0.61; b = 0.14
         }
         // 提高饱和度：围绕亮度向外拉开通道差。
         let luma0 = 0.299 * r + 0.587 * g + 0.114 * b
@@ -395,25 +393,11 @@ struct KaraokeGlyphRenderer {
         g = clamp(luma0 + (g - luma0) * 1.35)
         b = clamp(luma0 + (b - luma0) * 1.35)
         let luma = 0.299 * r + 0.587 * g + 0.114 * b
-        var stops: [(CGFloat, CGFloat, CGFloat)]
-        if light {
-            let target: CGFloat = 0.46
-            let scale = luma > 0.01 ? target / luma : 1
-            let rr = clamp(r * scale), gg = clamp(g * scale), bb = clamp(b * scale)
-            stops = [(clamp(rr * 0.78), clamp(gg * 0.78), clamp(bb * 0.84)),
-                     (rr, gg, bb),
-                     (clamp(rr * 1.12), clamp(gg * 1.08), clamp(bb * 1.04)),
-                     (rr, gg, bb)]
-        } else {
-            // 深色背景提亮到清晰可读，但保持颜色本身而不是泛白。
-            let target: CGFloat = 0.66
-            let scale = luma > 0.01 ? target / luma : 1
-            let rr = clamp(r * scale), gg = clamp(g * scale), bb = clamp(b * scale)
-            stops = [(clamp(rr * 1.10), clamp(gg * 1.10), clamp(bb * 1.02)),
-                     (rr, gg, bb),
-                     (clamp(rr * 0.94), clamp(gg * 0.94), clamp(bb * 0.94)),
-                     (rr, gg, bb)]
-        }
+        // 原版「轻盈」已唱字是均匀的单一强调色（视频里为暖橙），不是流光彩虹渐变。
+        let target: CGFloat = light ? 0.46 : 0.66
+        let scale = luma > 0.01 ? target / luma : 1
+        let rr = clamp(r * scale), gg = clamp(g * scale), bb = clamp(b * scale)
+        let stops: [(CGFloat, CGFloat, CGFloat)] = [(rr, gg, bb), (rr, gg, bb), (rr, gg, bb), (rr, gg, bb)]
         let colors = stops.compactMap {
             CGColor(colorSpace: space, components: [$0.0, $0.1, $0.2, 1])
         }

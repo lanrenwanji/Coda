@@ -964,7 +964,7 @@ private struct AppleMusicLyricRow: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(opacity)
             .scaleEffect(rowScale, anchor: .leading)
-            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84), value: rowScale)
+            .animation(reduceMotion || qq ? nil : .spring(response: 0.34, dampingFraction: 0.84), value: rowScale)
             // A transparent shadow still costs an offscreen pass per visible row.
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
