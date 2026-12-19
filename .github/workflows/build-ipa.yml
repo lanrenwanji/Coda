@@ -48,7 +48,7 @@ jobs:
       - name: 读取版本号
         run: |
           set -euo pipefail
-          VERSION=$(awk -F' = ' '/^MARKETING_VERSION/ {print $2; exit}' "Sources/iOS&iPadOS/Config/Shared.xcconfig")
+          VERSION=$(awk -F' = ' '/^MARKETING_VERSION/ {print $2; exit}' "Sources/iOS&iPadOS/Config/Shared.xcconfig" | tr -d '\r')
           BUILD_NUM=$((100 + GITHUB_RUN_NUMBER))
           test -n "$VERSION" || { echo "读不到 MARKETING_VERSION" >&2; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
