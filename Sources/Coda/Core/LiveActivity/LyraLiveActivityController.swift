@@ -381,7 +381,7 @@ public final class LyraLiveActivityController {
         }
 
         if activity == nil {
-            let state = makeState(
+            var state = makeState(
                 track: track, subtitle: subtitle, playing: playing, duration: duration,
                 elapsed: elapsed, loved: loved, now: now, showLock: showLock,
                 showIsland: showIsland, showLyrics: showLyrics, snapshot: snapshot,

@@ -348,17 +348,6 @@ final class QQLyricScene {
                     for word in row.words {
                         let start = word.start
                         let end = word.end
-                        let p: Float
-                        if forceComplete {
-                            p = 1
-                        } else if time <= start {
-                            p = 0
-                        } else if time >= end {
-                            p = 1
-                        } else {
-                            p = Float((time - start) / max(0.001, end - start))
-                        }
-
                         let liftProgress: Float
                         let lift: Float
                         if reduced {
