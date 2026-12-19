@@ -49,14 +49,17 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(awk -F' = ' '/^MARKETING_VERSION/ {print $2; exit}' "Sources/iOS&iPadOS/Config/Shared.xcconfig" | tr -d '\r')
+          BETA_NUM=$(awk -F' = ' '/^BETA_NUMBER/ {print $2; exit}' "Sources/iOS&iPadOS/Config/Shared.xcconfig" | tr -d '\r')
+          if [ -z "$BETA_NUM" ]; then BETA_NUM=1; fi
           # 构建号从新版第一版（run 47）开始为 0，逐次递增。
           FIRST_BUILD_RUN=47
           BUILD_NUM=$((GITHUB_RUN_NUMBER - FIRST_BUILD_RUN))
           if [ "$BUILD_NUM" -lt 0 ]; then BUILD_NUM=0; fi
           test -n "$VERSION" || { echo "读不到 MARKETING_VERSION" >&2; exit 1; }
           if [[ "$VERSION" == 0.* ]]; then
-            VERSION_LABEL="${VERSION} beta"
-            VERSION_SLUG="${VERSION}-beta"
+            # 二改：测试版版本显示为「0.1.8 beta1」，后续只递增 BETA_NUMBER。
+            VERSION_LABEL="${VERSION} beta${BETA_NUM}"
+            VERSION_SLUG="${VERSION}-beta${BETA_NUM}"
           else
             VERSION_LABEL="$VERSION"
             VERSION_SLUG="$VERSION"
@@ -64,6 +67,7 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "VERSION_LABEL=$VERSION_LABEL" >> "$GITHUB_ENV"
           echo "VERSION_SLUG=$VERSION_SLUG" >> "$GITHUB_ENV"
+          echo "BETA_NUMBER=$BETA_NUM" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$BUILD_NUM" >> "$GITHUB_ENV"
           echo "版本 $VERSION_LABEL ($BUILD_NUM)"
 
@@ -89,6 +93,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             MARKETING_VERSION="$VERSION" \
+            BETA_NUMBER="$BETA_NUMBER" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             build
 

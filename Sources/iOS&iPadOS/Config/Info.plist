@@ -79,6 +79,9 @@
     <string>$(CODA_REPOSITORY)</string>
     <key>CodaDeveloperName</key>
     <string>$(CODA_DEVELOPER_NAME)</string>
+    <!-- 二改：测试版编号，仅改 BETA_NUMBER 即 beta 后面的数字 -->
+    <key>CodaBetaNumber</key>
+    <string>$(BETA_NUMBER)</string>
     <!-- CarPlay is deliberately absent from this file. UISupportsCarPlay and the
          CPTemplateApplicationSceneSessionRoleApplication scene declaration are injected
          into a generated copy of this plist by `make configure-carplay`, because the

@@ -18,9 +18,11 @@ struct AppAboutInfo {
         self.repository = repository
         name = value("CFBundleDisplayName") ?? value("CFBundleName") ?? Self.repositoryName(repository)
         let rawVersion = value("CFBundleShortVersionString") ?? "dev"
-        // 二改：测试版（0.x.x）显示为 "0.2.2 beta" 格式；正式版 1.0.0 起保持纯数字。
+        // 二改：测试版（0.x.x）显示为 "0.1.8 beta1" 格式，beta 后数字来自 BETA_NUMBER；正式版 1.0.0 起保持纯数字。
+        let betaRaw = value("CodaBetaNumber") ?? ""
+        let betaNum = betaRaw.isEmpty ? "1" : betaRaw
         if rawVersion.hasPrefix("0."), !rawVersion.lowercased().contains("beta") {
-            version = "\(rawVersion) beta"
+            version = "\(rawVersion) beta\(betaNum)"
         } else {
             version = rawVersion
         }
