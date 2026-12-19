@@ -369,9 +369,9 @@ public final class LyraLiveActivityController {
             guard let fallback else { return ([], 0, 0) }
             index = fallback
         }
-        let trim: (Int) -> String = { i in
-            guard i >= 0, i < lines.count else { return "" }
-            return lines[i].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trim: (Int) -> String = { idx in
+            guard idx >= 0, idx < lines.count else { return "" }
+            return lines[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         func nonEmpty(before i: Int) -> String {
             var j = i - 1
