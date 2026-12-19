@@ -860,6 +860,7 @@ struct NowPlayingView: View {
     }
 
     /// 二改 beta18：歌词页控件自动隐藏时，仅保留底部进度条与它的装扮。
+    /// 二改 beta23：点击底部进度条装饰区域可直接唤出播放控件。
     private func portraitCollapsedProgressDecoration(width: CGFloat) -> some View {
         let metrics = ControlMetrics(width: width, decorated: true)
         return NowPlayingScrubber(showsRemainingTime: false,
@@ -870,7 +871,11 @@ struct NowPlayingView: View {
                                   showsTimeLabels: false)
             .frame(width: width)
             .padding(.bottom, 6)
-            .allowsHitTesting(false)
+            .overlay {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { registerPortraitControlsActivity() }
+            }
             .accessibilityHidden(true)
             .opacity(portraitControlsCollapsed ? 1 : 0)
             .animation(portraitInterfaceAnimation(duration: 0.24,

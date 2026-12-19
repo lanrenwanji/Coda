@@ -80,7 +80,7 @@ final class MotionCoverModel: ObservableObject {
     }
 }
 
-/// 二改 beta22：全屏动态封面与锁屏式满屏封面一致，等比铺满整屏；封面底色补足边缘。
+/// 二改 beta23：全屏动态封面与锁屏壁纸同款环境背景——同样使用全屏虚化处理。
 struct NowPlayingMotionCover: View {
     let cover: MotionCover
     let playing: Bool
@@ -92,7 +92,11 @@ struct NowPlayingMotionCover: View {
                 cover.base
                 LoopingVideo(url: cover.url, playing: playing, onReady: onReady)
                     .frame(width: geometry.size.width, height: geometry.size.height)
+                    .scaleEffect(1.12)
+                    .blur(radius: 10)
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
