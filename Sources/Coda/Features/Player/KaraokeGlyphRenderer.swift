@@ -413,18 +413,25 @@ struct KaraokeGlyphRenderer {
         // 固定色板。深色文字恒为白色，高亮色随封面变化（蓝封面 #368AFF、
         // 绿封面 #00FF2E 等），不再固定为旧默认皮肤绿色 #00CC70。
         let palette = QQNewStylePalette.palette(tint: qqTint, light: qqLightEnabled)
-        // 当前行未唱部分是半透明白（深色实测叠在 #032F6C 上约 RGB(80,104,128)）。
+        // 轻盈 GL：当前行未唱色 = 封面前景魔幻色（浅色 alpha 140/255≈0.55，
+        // 深色模式文字恒为白色 alpha 0.30 / 76）。不再直接用 ok 色板的
+        // lightTextColor（那是非当前行文字色，误用会让未唱字变成不透明深橄榄绿）。
         let defaultAlpha: Float = qqLightEnabled ? 0.55 : 0.30
         let highlight: (r: Float, g: Float, b: Float, a: Float) =
             (r: Float(palette.highlight.r), g: Float(palette.highlight.g),
              b: Float(palette.highlight.b), a: 1)
+        var defaultRGB: (r: Float, g: Float, b: Float) =
+            (Float(palette.text.r), Float(palette.text.g), Float(palette.text.b))
+        if qqLightEnabled, let tint = qqTint {
+            defaultRGB = (Float(tint.r), Float(tint.g), Float(tint.b))
+        }
         let defaultColor: (r: Float, g: Float, b: Float, a: Float) =
-            (r: Float(palette.text.r), g: Float(palette.text.g),
-             b: Float(palette.text.b), a: defaultAlpha)
-        // glowColor = 默认文字色（深色轻盈下为纯白），扫过的光团仍是白色。
+            (r: defaultRGB.r, g: defaultRGB.g, b: defaultRGB.b, a: defaultAlpha)
+        // 浅色光团用 ok.a 的 glowColorLight（亮黄/亮橙），深色沿用纯白。
+        let glowRGB = qqLightEnabled ? palette.glow : palette.text
         let glow: (r: Float, g: Float, b: Float, a: Float) =
-            (r: Float(palette.text.r), g: Float(palette.text.g),
-             b: Float(palette.text.b), a: 1)
+            (r: Float(glowRGB.r), g: Float(glowRGB.g),
+             b: Float(glowRGB.b), a: 1)
         return QQLyricScene.Palette(highlight: highlight, defaultColor: defaultColor, glow: glow)
     }
 

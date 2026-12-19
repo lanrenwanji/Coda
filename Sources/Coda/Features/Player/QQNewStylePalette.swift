@@ -24,7 +24,21 @@ struct QQNewStylePalette {
         let background: RGB
         let text: RGB
         let highlight: RGB
+        let glow: RGB
     }
+
+    /// ok.a 第 6 个参数 glowColorLight（按 lightTextColor 对应）。
+    private static let lightGlowByText: [String: String] = [
+        "#886C18": "#D2D211", "#797726": "#ACDD19", "#CF4446": "#FF9F4B",
+        "#95336B": "#FFA557", "#66751C": "#EBDD15", "#557029": "#C7E826",
+        "#4B772B": "#B7E52F", "#3C772F": "#C2F232", "#317A3E": "#A2FF65",
+        "#29824E": "#71FF88", "#2D8A68": "#43E3CB", "#32847A": "#86EC9C",
+        "#3B7F90": "#4BEAFF", "#3166AF": "#48B3FF", "#A5365B": "#FF9F4B",
+        "#3E49BF": "#C766FF", "#623DA9": "#707CFF", "#7634AF": "#FF4BEA",
+        "#803E9A": "#FF6CDF", "#98379B": "#FF8386", "#A2378A": "#FF595B",
+        "#222226": "#9CCB3D", "#9A3A42": "#FFB74B", "#9C4642": "#F18628",
+        "#975339": "#FFB44B", "#91592E": "#FFBB3C", "#885E23": "#FFD651",
+    ]
 
     private struct Entry {
         let darkBackground: String
@@ -119,15 +133,18 @@ struct QQNewStylePalette {
             entry = defaultCover
         }
         if light {
+            let glowHex = lightGlowByText[entry.lightText] ?? entry.lightHighlight
             return Palette(
                 background: rgb(entry.lightBackground),
                 text: rgb(entry.lightText),
-                highlight: rgb(entry.lightHighlight))
+                highlight: rgb(entry.lightHighlight),
+                glow: rgb(glowHex))
         }
         return Palette(
             background: rgb(entry.darkBackground),
             text: RGB(r: 1, g: 1, b: 1),
-            highlight: rgb(entry.darkHighlight))
+            highlight: rgb(entry.darkHighlight),
+            glow: RGB(r: 1, g: 1, b: 1))
     }
 
     /// Resolves a SwiftUI tint color to sRGB components using the dark appearance,

@@ -1489,9 +1489,21 @@ struct LyricMainText: View {
         let ink: Color = qq
             ? QQNewStylePalette.textColor(tint: qqTint, light: qqLight)
             : (qqLight ? Color(red: 0.07, green: 0.11, blue: 0.17) : .white)
+        let inkOpacity: Double
+        if isActive && !wordTimed {
+            inkOpacity = 1
+        } else if qq {
+            // QQ 风格的行透明度由外层按距离统一控制；这里再压到 0.25 会
+            // 与外层相乘（0.25×0.4=0.1），浅色模式下非当前行几乎看不见。
+            inkOpacity = 1
+        } else if verbatim {
+            inkOpacity = min(inactiveOpacity, 0.25)
+        } else {
+            inkOpacity = inactiveOpacity
+        }
         LyricText(
             line: line, size: size, weight: weight,
-            color: ink.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
+            color: ink.opacity(inkOpacity),
             coreTextLayout: wordTimed
         )
         .opacity(karaoke ? 0 : 1)

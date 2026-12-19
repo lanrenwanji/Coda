@@ -852,19 +852,20 @@ private struct AppleMusicLyricRow: View, Equatable {
         if isBrowsing || contrast == .increased { return 0.72 }
         if qq {
             // QQ「轻盈」实测：上一句明显压暗，下一句最亮，越远越淡；
-            // 当前行未唱部分由渲染器按 30% 白色绘制，行本身保持不透明。
+            // 当前行未唱部分由渲染器按 55% 封面前景魔幻色绘制，行本身不透明。
+            // 非当前行的 LyricMainText 内层不再二次乘 0.25，这里给出最终行透明度。
             let d = abs(distance)
             if distance < 0 {
-                if d == 1 { return 0.18 }
-                if d == 2 { return 0.10 }
-                return max(0.04, 0.08 - Double(d - 2) * 0.02)
+                if d == 1 { return 0.34 }
+                if d == 2 { return 0.24 }
+                return max(0.10, 0.18 - Double(d - 2) * 0.04)
             }
             if d == 0 { return 1.0 }
-            if d == 1 { return 0.40 }
-            if d == 2 { return 0.30 }
-            if d == 3 { return 0.22 }
-            if d == 4 { return 0.14 }
-            return max(0.08, 0.14 - Double(d - 4) * 0.03)
+            if d == 1 { return 0.52 }
+            if d == 2 { return 0.44 }
+            if d == 3 { return 0.36 }
+            if d == 4 { return 0.28 }
+            return max(0.16, 0.24 - Double(d - 4) * 0.03)
         }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
     }
