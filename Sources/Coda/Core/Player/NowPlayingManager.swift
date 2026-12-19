@@ -294,65 +294,67 @@ final class NowPlayingManager {
 
         let artworkID: String
         if let videoURL {
-            artworkID = "lyra.motion." + videoURL.deletingPathExtension().lastPathComponent
+            artworkID = "lyra.motion.safe3x4v2." + videoURL.deletingPathExtension().lastPathComponent
         } else {
-            artworkID = "lyra.static." + String(track.id)
+            artworkID = "lyra.static.safe3x4v2." + String(track.id)
         }
 
+        // 二改：锁屏全屏封面由系统把 3:4 素材按屏幕比例铺满，左右会裁掉约 19%。
+        // 完整封面必须放进 3:4 画布中央的安全区，剩余部分用同一张封面模糊铺底。
+        let safeWidthFraction = Self.artworkSafeWidthFraction()
         let artwork = MPMediaItemAnimatedArtwork(
             artworkID: artworkID,
             previewImageRequestHandler: { requestedSize in
                 if let videoURL {
-                    return await Self.previewFrame(of: videoURL, matching: requestedSize)
+                    return await Self.previewFrame(of: videoURL, matching: requestedSize, safeWidthFraction: safeWidthFraction)
                 }
                 guard let picURL else { return nil }
-                return await Self.staticPreviewFrame(of: picURL, matching: requestedSize)
+                return await Self.staticPreviewFrame(of: picURL, matching: requestedSize, safeWidthFraction: safeWidthFraction)
             },
             videoAssetFileURLRequestHandler: { _ in
                 guard let videoURL else { return nil }
-                return FileManager.default.fileExists(atPath: videoURL.path) ? videoURL : nil
+                return await AnimatedArtworkComposer.shared.video(for: videoURL, safeWidthFraction: safeWidthFraction)
             }
         )
         info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = artwork
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         RunLog.info(.playback, videoURL == nil
-            ? "已启用锁屏全屏封面（静态 3:4）: \(track.name)"
-            : "已启用锁屏全屏动态封面（3:4）: \(videoURL!.lastPathComponent)")
+            ? "已启用锁屏全屏封面（静态 3:4 安全居中）: \(track.name)"
+            : "已启用锁屏全屏动态封面（3:4 安全居中）: \(videoURL!.lastPathComponent)")
     }
 
-    private static func threeFourSize(_ requested: CGSize) -> CGSize {
-        if requested.width > 0, requested.height > 0 {
-            return CGSize(width: max(1, (requested.height * 0.75).rounded()), height: requested.height)
-        }
-        return CGSize(width: 600, height: 800)
+    /// 3:4 素材在锁屏全屏铺满时，屏幕可见宽度占 3:4 画布宽度的比例（留 5% 安全边）。
+    private static func artworkSafeWidthFraction() -> CGFloat {
+        let screen = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.screen
+        let bounds = screen?.bounds ?? CGRect(x: 0, y: 0, width: 393, height: 852)
+        let short = min(bounds.width, bounds.height)
+        let long = max(bounds.width, bounds.height)
+        guard long > 0 else { return 0.585 }
+        let visibleFraction = min(1, (short / long) / 0.75)
+        return max(0.56, min(1.0, visibleFraction * 0.95))
     }
 
-    /// 动态封面的首帧（3:4）。
-    private static func previewFrame(of url: URL, matching size: CGSize) async -> UIImage? {
+    /// 动态封面的首帧（3:4 安全居中，与视频画面一致）。
+    private static func previewFrame(of url: URL, matching size: CGSize, safeWidthFraction: CGFloat) async -> UIImage? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = threeFourSize(size)
+        generator.maximumSize = CGSize(width: 1440, height: 1440)
         guard let result = try? await generator.image(at: .zero) else { return nil }
-        return UIImage(cgImage: result.image)
+        let frame = UIImage(cgImage: result.image)
+        return ThreeFourArtwork.compose(image: frame,
+                                        targetSize: ThreeFourArtwork.targetSize(for: size),
+                                        safeWidthFraction: safeWidthFraction)
     }
 
-    /// 静态封面裁成 3:4（最初的版本：铺满锁屏全屏，预览图比例不对时系统会忽略并退回普通方形封面）。
+    /// 静态封面：3:4 画布模糊铺底，完整封面居中放进安全区，左右内容不再超出屏幕。
     @MainActor
-    private static func staticPreviewFrame(of url: URL, matching size: CGSize) async -> UIImage? {
+    private static func staticPreviewFrame(of url: URL, matching size: CGSize, safeWidthFraction: CGFloat) async -> UIImage? {
         guard let image = await ImageCache.shared.image(for: url) else { return nil }
-        let target = threeFourSize(size)
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
-            let source = image.size
-            guard source.width > 0, source.height > 0 else { return }
-            let scale = max(target.width / source.width, target.height / source.height)
-            let drawSize = CGSize(width: source.width * scale, height: source.height * scale)
-            let origin = CGPoint(x: (target.width - drawSize.width) / 2,
-                                 y: (target.height - drawSize.height) / 2)
-            image.draw(in: CGRect(origin: origin, size: drawSize))
-        }
+        return ThreeFourArtwork.compose(image: image,
+                                        targetSize: ThreeFourArtwork.targetSize(for: size),
+                                        safeWidthFraction: safeWidthFraction)
     }
     #endif
 
