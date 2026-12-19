@@ -3,7 +3,8 @@ import SwiftUI
 import UIKit
 
 /// 二改：CodaTweak 同款「Safari 风格」底栏。
-/// 三个独立玻璃元素：左圆形「推荐」按钮 + 中间播放胶囊 + 右圆形「音乐库」按钮。
+/// 三个独立玻璃元素：左/右圆形按钮展示另外两个页面 + 中间播放胶囊。
+/// 当前首页：左探索 / 右音乐库；当前探索：左首页 / 右音乐库；当前音乐库：左首页 / 右探索。
 /// 中间胶囊：轻点打开播放页；左右滑切上一首/下一首；上滑进入探索页。
 struct SafariTabBar: View {
     @Binding var selection: IOSTab
@@ -17,24 +18,36 @@ struct SafariTabBar: View {
     private let circleSize: CGFloat = 49
     private let barHeight: CGFloat = 49
 
+    /// 左侧圆按钮始终指向另外两个页面中的第一个。
+    private var leadingTab: IOSTab {
+        switch selection {
+        case .home: return .search
+        case .search: return .home
+        case .library: return .home
+        }
+    }
+
+    /// 右侧圆按钮始终指向另外两个页面中的第二个。
+    private var trailingTab: IOSTab {
+        switch selection {
+        case .home: return .library
+        case .search: return .library
+        case .library: return .search
+        }
+    }
+
     var body: some View {
         HStack(spacing: 13) {
-            circleButton(tab: .home) {
-                Image(systemName: "house.fill")
-                    .font(.system(size: 20, weight: .semibold))
-            }
+            circleButton(tab: leadingTab)
             playerCapsule
-            circleButton(tab: .library) {
-                LibraryStackIcon()
-                    .frame(width: 22, height: 22)
-            }
+            circleButton(tab: trailingTab)
         }
         .frame(height: barHeight)
     }
 
     // MARK: - 左右圆形按钮
 
-    private func circleButton(tab: IOSTab, @ViewBuilder icon: () -> some View) -> some View {
+    private func circleButton(tab: IOSTab) -> some View {
         Button {
             if selection == tab {
                 onReselect(tab)
@@ -42,16 +55,39 @@ struct SafariTabBar: View {
                 selection = tab
             }
         } label: {
-            icon()
-                .foregroundStyle(selection == tab ? Theme.accent : Color.primary.opacity(0.82))
+            tabIcon(tab)
+                .foregroundStyle(Color.primary.opacity(0.82))
                 .frame(width: circleSize, height: circleSize)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .frame(width: circleSize, height: circleSize)
         .compatGlass(interactive: true, in: Circle())
-        .accessibilityLabel(tab == .home ? "推荐" : "音乐库")
+        .accessibilityLabel(tabTitle(tab))
         .accessibilityAddTraits(selection == tab ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func tabIcon(_ tab: IOSTab) -> some View {
+        switch tab {
+        case .home:
+            Image(systemName: "house.fill")
+                .font(.system(size: 20, weight: .semibold))
+        case .search:
+            Image(systemName: "safari.fill")
+                .font(.system(size: 21, weight: .semibold))
+        case .library:
+            LibraryStackIcon()
+                .frame(width: 22, height: 22)
+        }
+    }
+
+    private func tabTitle(_ tab: IOSTab) -> String {
+        switch tab {
+        case .home: return "推荐"
+        case .search: return "探索"
+        case .library: return "音乐库"
+        }
     }
 
     // MARK: - 中间播放胶囊

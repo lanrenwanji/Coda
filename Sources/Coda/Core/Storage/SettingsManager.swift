@@ -202,7 +202,7 @@ enum PlaybackQualityLevel: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// 二改：底栏样式（对应 CodaTweak 的原始版本 / 滚动收缩 / Safari 风格）。
+/// 二改：底栏样式（原始版本 / Safari 风格）。
 /// 二改：播放页歌词样式（QQ 音乐 / 网易云「流光渐变」/ 经典纯白逐字）。
 enum LyraLyricStyle: String, CaseIterable, Identifiable {
     case qq
@@ -222,7 +222,6 @@ enum LyraLyricStyle: String, CaseIterable, Identifiable {
 
 enum LyraBottomBarStyle: String, CaseIterable, Identifiable {
     case original
-    case scrollCollapse
     case safari
 
     var id: String { rawValue }
@@ -230,7 +229,6 @@ enum LyraBottomBarStyle: String, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .original: return "原始版本"
-        case .scrollCollapse: return "滚动收缩"
         case .safari: return "Safari 风格"
         }
     }
@@ -481,7 +479,7 @@ final class SettingsManager: ObservableObject {
     }
     // MARK: - 二改：底栏样式 / 锁屏与灵动岛实时活动
 
-    /// 底栏样式：原始版本、滚动收缩、Safari 风格（悬浮胶囊）。
+    /// 底栏样式：原始版本、Safari 风格（悬浮胶囊）。
     @Published var bottomBarStyle: LyraBottomBarStyle {
         didSet { RunLog.setting("底栏样式", oldValue.rawValue, bottomBarStyle.rawValue); UserDefaults.standard.set(bottomBarStyle.rawValue, forKey: Keys.lyraBottomBarStyle) }
     }

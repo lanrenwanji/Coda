@@ -788,9 +788,10 @@ struct NowPlayingView: View {
                     iPadPanel = iPadPanel == .queue && playlistTrack == nil ? .lyrics : .queue
                     playlistTrack = nil
                 }
-                iPadPanelButton("quote.bubble", label: "歌词",
+                iPadPanelButton("", label: "歌词",
                                 selected: iPadPanel == .lyrics && playlistTrack == nil
-                                    && (!allowsArtwork || showsSingleColumnLyrics)) {
+                                    && (!allowsArtwork || showsSingleColumnLyrics),
+                                customIcon: Image("LyricsIcon").renderingMode(.template)) {
                     // Only the resident page layers animate. Do not propagate
                     // a layout animation into the lyric glyphs or volume slider.
                     var transaction = Transaction(animation: nil)
@@ -1047,7 +1048,8 @@ struct NowPlayingView: View {
                     iPadPanel = iPadPanel == .queue && playlistTrack == nil ? .lyrics : .queue
                     playlistTrack = nil
                 }
-                iPadPanelButton("quote.bubble", label: "歌词", selected: lyricsPanelSelected(singleColumn: singleColumn)) {
+                iPadPanelButton("", label: "歌词", selected: lyricsPanelSelected(singleColumn: singleColumn),
+                                customIcon: Image("LyricsIcon").renderingMode(.template)) {
                     #if os(macOS)
                     // A second tap returns the single-column player to its large artwork.
                     showLyricsOnMobile = singleColumn ? !lyricsPanelSelected(singleColumn: true) : true

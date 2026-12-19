@@ -222,7 +222,7 @@ private struct GeneralSettingsPage: View {
             } header: {
                 Text("底栏")
             } footer: {
-                Text("原始版本：系统原样；滚动收缩：向下滚动时自动收起底栏（iOS 26 原生底栏）；Safari 风格：左右圆形按钮 + 中间播放胶囊（三块独立玻璃，上滑播放胶囊进探索、左右滑切歌）。")
+                Text("原始版本：系统原样；Safari 风格：左右圆形按钮 + 中间播放胶囊（三块独立玻璃，左右按钮显示另外两个页面，上滑播放胶囊进探索、左右滑切歌）。")
             }
             Section {
                 toggle("锁屏 / 灵动岛实时活动", detail: "在锁屏歌词卡片和灵动岛显示正在播放的歌曲、歌词与控制按钮", isOn: $settings.liveActivityEnabled)
