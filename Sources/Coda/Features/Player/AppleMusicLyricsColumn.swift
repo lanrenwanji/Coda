@@ -851,11 +851,20 @@ private struct AppleMusicLyricRow: View, Equatable {
         if isActive || isSeekTarget { return 1 }
         if isBrowsing || contrast == .increased { return 0.72 }
         if qq {
+            // 参考视频实测：未唱行约为白字的 0.36–0.40 透明度，上一句更暗，
+            // 越远的行继续衰减。
             let d = abs(distance)
+            if distance < 0 {
+                if d == 1 { return 0.30 }
+                if d == 2 { return 0.18 }
+                return max(0.06, 0.14 - Double(d - 2) * 0.04)
+            }
             if d == 0 { return 0.58 }
-            if d == 1 { return distance < 0 ? 0.58 : 0.52 }
-            if d == 2 { return 0.46 }
-            return max(0.18, 0.40 - Double(d - 2) * 0.075)
+            if d == 1 { return 0.40 }
+            if d == 2 { return 0.38 }
+            if d == 3 { return 0.32 }
+            if d == 4 { return 0.26 }
+            return max(0.10, 0.20 - Double(d - 4) * 0.04)
         }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
     }

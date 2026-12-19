@@ -43,6 +43,12 @@ public struct LyraActivityAttributes: ActivityAttributes {
         public var lyricActive: Int
         public var waveLevels: [Double]
         public var wavePhase: Double
+        // 二改：移植 coda-plugins 实时活动的完整字段（插件用 Optional，旧活动无这些字段时回退默认值）。
+        public var lyricTimes: [Double]?
+        public var lyricIndex: Int?
+        public var showLockLyrics: Bool?
+        public var showLockScreen: Bool?
+        public var showDynamicIsland: Bool?
 
         public init(
             title: String = "",
@@ -58,7 +64,12 @@ public struct LyraActivityAttributes: ActivityAttributes {
             lyricBase: Int = 0,
             lyricActive: Int = 0,
             waveLevels: [Double] = [],
-            wavePhase: Double = 0
+            wavePhase: Double = 0,
+            lyricTimes: [Double]? = nil,
+            lyricIndex: Int? = nil,
+            showLockLyrics: Bool? = nil,
+            showLockScreen: Bool? = nil,
+            showDynamicIsland: Bool? = nil
         ) {
             self.title = title
             self.subtitle = subtitle
@@ -74,6 +85,11 @@ public struct LyraActivityAttributes: ActivityAttributes {
             self.lyricActive = lyricActive
             self.waveLevels = waveLevels
             self.wavePhase = wavePhase
+            self.lyricTimes = lyricTimes
+            self.lyricIndex = lyricIndex
+            self.showLockLyrics = showLockLyrics
+            self.showLockScreen = showLockScreen
+            self.showDynamicIsland = showDynamicIsland
         }
     }
 

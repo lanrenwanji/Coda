@@ -17,6 +17,8 @@ struct KaraokeGlyphRenderer {
         let image: CGImage
         let rect: CGRect
         let timings: [LyricTimingTextAttribute]
+        /// 整行中该字的顺序（含标点），用于 QQ 轻盈样式从左到右传播的波纹相位。
+        let order: Int
         /// Outside this span the glyph is wholly unsung or wholly settled.
         let begin: TimeInterval
         let finish: TimeInterval
@@ -24,10 +26,11 @@ struct KaraokeGlyphRenderer {
         /// frame made Core Graphics run a CPU Gaussian blur on the main thread.
         let glow = GlowCache()
 
-        init(image: CGImage, rect: CGRect, timings: [LyricTimingTextAttribute]) {
+        init(image: CGImage, rect: CGRect, timings: [LyricTimingTextAttribute], order: Int = 0) {
             self.image = image
             self.rect = rect
             self.timings = timings
+            self.order = order
             begin = timings.map { min($0.startTime, $0.syllableStartTime, $0.wordStartTime) }.min() ?? 0
             finish = timings.map { timing in
                 let span = max(timing.wordEndTime - timing.wordStartTime,
@@ -36,22 +39,43 @@ struct KaraokeGlyphRenderer {
             }.max() ?? 0
         }
 
-        /// 二改：QQ 音乐「轻盈」逐字弹跳——每个字开始演唱时先弹起放大，
-        /// 再下沉回弹并稳定（阻尼弹簧），约 0.9 秒收敛。
-        func qqBounce(at time: TimeInterval, reduced: Bool) -> (scale: CGFloat, lift: CGFloat) {
-            guard !reduced, !timings.isEmpty else { return (1, 0) }
-            let starts = timings.map { min($0.startTime, $0.syllableStartTime, $0.wordStartTime) }
-                .filter { $0 <= time }
-            guard let start = starts.max() else { return (1, 0) }
-            let t = time - start
-            guard t >= 0, t < 0.95 else { return (1, 0) }
-            let fade = max(0, min(1, (0.95 - t) / 0.15))
-            let attack = min(1, t / 0.05)
-            let env = exp(-t / 0.30)
-            let phase = 2 * Double.pi * t / 0.62
-            let scale = 1 + 0.11 * env * cos(phase) * attack * fade
-            let lift = 0.12 * env * sin(phase) * attack * fade
-            return (CGFloat(scale), CGFloat(lift))
+        /// 二改：QQ 音乐「轻盈」三态——未唱（压暗待唱）、当前字（亮白）、
+        /// 已唱（暖橙）。颜色只在音节边界整字切换，不在一颗字内做扫光。
+        enum QQKind: Int {
+            case unsung = 0
+            case current = 1
+            case sung = 2
+        }
+
+        /// 二改：按参考视频逐帧测得的 QQ 轻盈动效。
+        /// 整行激活后，从第一个字开始以约 0.078 秒/字的速度向右传过一道
+        /// 纵向压缩波纹（字高瞬时压到约 76%，底部基线不动，再回弹）。
+        /// 该波纹覆盖整句所有字（含尚未唱到的字）；已唱字同时永久上浮约
+        /// 0.07em 并略微放大，当前白字也只放大不上浮。
+        func qqState(at time: TimeInterval, reduced: Bool,
+                     waveAnchor: TimeInterval) -> (kind: QQKind, scaleX: CGFloat, scaleY: CGFloat, lift: CGFloat) {
+            let start = timings.map { min($0.startTime, $0.syllableStartTime) }.min() ?? 0
+            let end = max(timings.map { max($0.endTime, $0.syllableEndTime) }.max() ?? start, start + 0.08)
+            let kind: QQKind
+            if time < start {
+                kind = .unsung
+            } else if time < end {
+                kind = .current
+            } else {
+                kind = .sung
+            }
+            let baseScale: CGFloat = kind == .unsung ? 1 : 1.06
+            let lift: CGFloat = kind == .sung ? 0.07 : 0
+            var waveY: CGFloat = 1
+            if !reduced {
+                let localStart = waveAnchor - 0.05 + Double(order) * 0.078
+                let p = time - localStart
+                if p > 0, p < 0.82 {
+                    let envelope = sin(Double.pi * p / 0.82)
+                    waveY = CGFloat(1 - 0.24 * envelope * envelope)
+                }
+            }
+            return (kind, baseScale, baseScale * waveY, lift)
         }
 
         func phase(at time: TimeInterval, reduced: Bool) -> KaraokeGlyphVisualState.State {
@@ -105,6 +129,8 @@ struct KaraokeGlyphRenderer {
     private var rubyLayer: NSAttributedString?
     private var rubyOverlay: (image: CGImage, rect: CGRect)?
     private var timing: [LyricTimingTextAttribute] = []
+    /// 二改：QQ 轻盈整句波纹的起始时刻（本行第一个字的开始时间）。
+    private var qqWaveAnchor: TimeInterval = 0
     private var ranges: [NSRange] = []
     private var size: CGFloat = 0
     /// 二改：网易云「流光渐变」歌词开关。
@@ -177,6 +203,7 @@ struct KaraokeGlyphRenderer {
             timing = TimedLyricTextBuilder.attributes(from: syllables)
         }
         ranges = []
+        qqWaveAnchor = timing.map { min($0.startTime, $0.syllableStartTime) }.min() ?? line.time
         var location = 0
         for segment in segments {
             // Keep a ruby annotation and its base together to avoid tearing readings.
@@ -199,12 +226,12 @@ struct KaraokeGlyphRenderer {
         }
         let reduced = Platform.isReduceMotionEnabled
         let phases = tiles.map { tile in
-            let state = tile.phase(at: time, reduced: reduced)
             if qqEnabled {
-                let bounce = tile.qqBounce(at: time, reduced: reduced)
-                return SIMD4<Int16>([state.reveal, Double(bounce.lift), Double(bounce.scale - 1), state.glow]
-                    .map { Int16(($0 * 128).rounded()) })
+                let q = tile.qqState(at: time, reduced: reduced, waveAnchor: qqWaveAnchor)
+                return SIMD4<Int16>([Double(q.kind.rawValue), Double(q.scaleX), Double(q.scaleY), Double(q.lift)]
+                    .map { Int16(($0 * 256).rounded()) })
             }
+            let state = tile.phase(at: time, reduced: reduced)
             return SIMD4<Int16>([state.reveal, state.lift, state.emphasis, state.glow]
                 .map { Int16(($0 * 128).rounded()) })
         }
@@ -248,18 +275,24 @@ struct KaraokeGlyphRenderer {
         let auroraStart = CGPoint(x: bounds.minX - size * 0.35, y: bounds.midY)
         let auroraEnd = CGPoint(x: bounds.maxX + size * 0.35, y: bounds.midY)
         for tile in tiles where paintedRect(tile).intersects(clip) {
+            // 二改：QQ 音乐「轻盈」原版效果——整字三色切换 + 整句传播的压扁回弹波纹。
+            if let qqGradient {
+                context.saveGState()
+                drawQQGlyph(tile, context: context, at: time, reduced: reduced,
+                            gradient: qqGradient, tileScale: tileScale)
+                context.restoreGState()
+                continue
+            }
             let state = tile.phase(at: time, reduced: reduced)
             context.saveGState()
-            // 二改：QQ 音乐「轻盈」逐字弹跳——每个字唱到时弹起放大再回落稳定；
             // 其余样式保留原有动效。
-            let bounce = qqEnabled ? tile.qqBounce(at: time, reduced: reduced) : (scale: 1, lift: 0)
-            let scale = qqEnabled ? bounce.scale : 1 + CGFloat(state.emphasis) * 0.075
-            let lift = qqEnabled ? bounce.lift * size : CGFloat(state.lift) * size * 0.065
+            let scale = 1 + CGFloat(state.emphasis) * 0.075
+            let lift = CGFloat(state.lift) * size * 0.065
             context.translateBy(x: tile.rect.midX, y: tile.rect.midY + lift)
             context.scaleBy(x: scale, y: scale)
             let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height / 2,
                               width: tile.rect.width, height: tile.rect.height)
-            context.setAlpha(qqEnabled ? (qqLightEnabled ? 0.55 : 0.86) : 0.28)
+            context.setAlpha(0.28)
             context.draw(tile.image, in: rect)
             if state.reveal > 0 {
                 let glow = state.glow > 0.004
@@ -296,29 +329,6 @@ struct KaraokeGlyphRenderer {
                         options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
                     context.setBlendMode(.normal)
                     context.endTransparencyLayer()
-                } else if let qqGradient {
-                    // 二改：QQ 音乐「轻盈」——不发光、不弹跳，未唱部分保持白字，
-                    // 已唱部分按字从左到右干脆地填成专辑强调色。
-                    context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
-                    context.setAlpha(1)
-                    context.draw(tile.image, in: rect)
-                    if state.reveal < 1 {
-                        context.setBlendMode(.destinationIn)
-                        let feather = min(rect.width * 0.12, size * 0.045)
-                        let front = rect.minX - feather + (rect.width + 2 * feather) * state.reveal
-                        context.drawLinearGradient(Self.wipeGradient,
-                            start: CGPoint(x: front - feather, y: 0), end: CGPoint(x: front + feather, y: 0),
-                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-                    }
-                    context.setBlendMode(.sourceIn)
-                    let start = CGPoint(x: (auroraStart.x - tile.rect.midX) / scale,
-                                        y: (auroraStart.y - tile.rect.midY - lift) / scale)
-                    let end = CGPoint(x: (auroraEnd.x - tile.rect.midX) / scale,
-                                      y: (auroraEnd.y - tile.rect.midY - lift) / scale)
-                    context.drawLinearGradient(qqGradient, start: start, end: end,
-                        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-                    context.setBlendMode(.normal)
-                    context.endTransparencyLayer()
                 } else if state.reveal >= 1 {
                     if let glow, let glowRect {
                         context.setAlpha(CGFloat(state.glow * 0.65))
@@ -348,6 +358,45 @@ struct KaraokeGlyphRenderer {
                 }
             }
             context.restoreGState()
+        }
+    }
+
+    /// 二改：画一颗 QQ「轻盈」字。未唱压暗、当前亮白、已唱暖橙；
+    /// 缩放以字块底部为锚点（对应视频里底边不动的压扁回弹）。
+    private func drawQQGlyph(_ tile: Tile, context: CGContext, at time: TimeInterval,
+                             reduced: Bool, gradient: CGGradient, tileScale: CGFloat) {
+        let q = tile.qqState(at: time, reduced: reduced, waveAnchor: qqWaveAnchor)
+        let lift = q.lift * size
+        #if os(iOS)
+        // iOS 的绘制上下文已翻成 y 向下：字块 maxY 是底边，向上是 -y。
+        context.translateBy(x: tile.rect.midX, y: tile.rect.maxY - lift)
+        context.scaleBy(x: q.scaleX, y: q.scaleY)
+        let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height,
+                          width: tile.rect.width, height: tile.rect.height)
+        #else
+        // macOS 上下文 y 向上：字块 minY 是底边，向上是 +y。
+        context.translateBy(x: tile.rect.midX, y: tile.rect.minY + lift)
+        context.scaleBy(x: q.scaleX, y: q.scaleY)
+        let rect = CGRect(x: -tile.rect.width / 2, y: 0,
+                          width: tile.rect.width, height: tile.rect.height)
+        #endif
+        switch q.kind {
+        case .unsung:
+            context.setAlpha(qqLightEnabled ? 0.34 : 0.36)
+            context.draw(tile.image, in: rect)
+        case .current:
+            context.setAlpha(1)
+            context.draw(tile.image, in: rect)
+        case .sung:
+            context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
+            context.setAlpha(1)
+            context.draw(tile.image, in: rect)
+            context.setBlendMode(.sourceIn)
+            context.drawLinearGradient(gradient,
+                start: CGPoint(x: rect.minX, y: rect.midY), end: CGPoint(x: rect.maxX, y: rect.midY),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            context.setBlendMode(.normal)
+            context.endTransparencyLayer()
         }
     }
 
@@ -405,11 +454,11 @@ struct KaraokeGlyphRenderer {
     private static func qqGradient(light: Bool, tint: LyricTintRGB?) -> CGGradient? {
         let space = CGColorSpaceCreateDeviceRGB()
         func clamp(_ v: CGFloat) -> CGFloat { min(1, max(0, v)) }
-        // 参考视频中的 QQ 音乐「轻盈」原版：固定暖橙色（#F59B24），不随封面变色。
-        let r: CGFloat = 0.96, g: CGFloat = 0.61, b: CGFloat = 0.14
+        // 参考视频逐帧取色：已唱字是明亮的暖橙（核心接近 #FFA52B）。
+        let r: CGFloat = 0.97, g: CGFloat = 0.62, b: CGFloat = 0.16
         let luma = 0.299 * r + 0.587 * g + 0.114 * b
         // 原版「轻盈」已唱字是均匀的单一强调色（视频里为暖橙），不是流光彩虹渐变。
-        let target: CGFloat = light ? 0.46 : 0.66
+        let target: CGFloat = light ? 0.48 : 0.70
         let scale = luma > 0.01 ? target / luma : 1
         let rr = clamp(r * scale), gg = clamp(g * scale), bb = clamp(b * scale)
         let stops: [(CGFloat, CGFloat, CGFloat)] = [(rr, gg, bb), (rr, gg, bb), (rr, gg, bb), (rr, gg, bb)]
@@ -502,7 +551,8 @@ struct KaraokeGlyphRenderer {
                 let times = indices.compactMap { $0 < timing.count ? timing[$0] : nil }
                 result.append(Tile(image: piece,
                     rect: CGRect(x: bounds.minX + crop.minX / scale, y: bounds.maxY - crop.maxY / scale,
-                                 width: crop.width / scale, height: crop.height / scale), timings: times))
+                                 width: crop.width / scale, height: crop.height / scale),
+                    timings: times, order: indices.first ?? (result.count)))
             }
             top = bottom
         }

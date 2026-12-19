@@ -32,6 +32,9 @@ public final class LyraLiveActivityController {
     private var pendingUpdate: (Activity<LyraActivityAttributes>, ActivityContent<LyraActivityAttributes.ContentState>)?
     private var cancellables: Set<AnyCancellable> = []
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    /// 二改：移植插件 v85/v86/v88 的五行歌词稳定窗口，活动行离开窗口中间槽位才整体平移。
+    private var lyricWindowStart = -1
+    private var lyricWindowTrackID: Int?
 
     private init() {}
 
@@ -39,9 +42,8 @@ public final class LyraLiveActivityController {
         guard !started else { return }
         started = true
         registerDarwinObservers()
-        // 二改：0.25 秒检测歌词行变化，后台只在换行时立即更新，
-        // 避免 0.2 秒高频 update 触发 ActivityKit 节流导致歌词不刷新。
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+        // 二改：移植插件节拍，0.2 秒检测歌词行变化；状态本身仍按内容变化/节流更新。
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -255,7 +257,7 @@ public final class LyraLiveActivityController {
         let now = Date()
         let state = makeState(player: player, track: track, now: now)
         let lyricJoined = state.lyricTexts.joined(separator: "|")
-        let stateKey = "\(track.id)|\(state.title)|\(state.subtitle)|\(state.isPlaying)|\(state.isLoved)|\(state.lyricBase)|\(lyricJoined)|\(state.artworkBase64?.count ?? 0)"
+        let stateKey = "\(track.id)|\(state.title)|\(state.subtitle)|\(state.isPlaying)|\(state.isLoved)|\(state.lyricBase)|\(state.lyricIndex ?? -1)|\(lyricJoined)|\(state.artworkBase64?.count ?? 0)"
         let meaningfulChange = stateKey != lastStateKey
         // 前台每秒刷新一次声纹；锁屏/后台仅在歌曲、播放状态或歌词行变化时立即刷新，
         // 不持续高频占用 ActivityKit 预算。
@@ -330,11 +332,19 @@ public final class LyraLiveActivityController {
 
         let showLyrics = SettingsManager.shared.lockScreenLyricsEnabled
         state.showLyrics = showLyrics
+        state.showLockLyrics = showLyrics
+        state.showLockScreen = true
+        state.showDynamicIsland = true
         if showLyrics {
-            let snapshot = lyricSnapshot(player: player, at: elapsed)
+            let snapshot = lyricSnapshot(player: player, trackID: track.id, at: elapsed)
             state.lyricTexts = snapshot.texts
+            state.lyricTimes = snapshot.times
             state.lyricBase = snapshot.base
             state.lyricActive = snapshot.active
+            state.lyricIndex = snapshot.active
+        } else {
+            state.lyricTimes = []
+            state.lyricIndex = 0
         }
 
         let spectrum = AudioSpectrum.shared
@@ -350,11 +360,16 @@ public final class LyraLiveActivityController {
 
     private func lyricSnapshot(
         player: PlayerService,
+        trackID: Int,
         at time: TimeInterval
-    ) -> (texts: [String], base: Int, active: Int) {
-        guard let lyrics = player.lyrics else { return ([], 0, 0) }
+    ) -> (texts: [String], times: [Double], base: Int, active: Int) {
+        guard let lyrics = player.lyrics else { return ([], [], 0, 0) }
         let lines = lyrics.synchronizedLines
-        guard !lines.isEmpty else { return ([], 0, 0) }
+        guard !lines.isEmpty else { return ([], [], 0, 0) }
+        if lyricWindowTrackID != trackID {
+            lyricWindowTrackID = trackID
+            lyricWindowStart = -1
+        }
         // 与系统 Now Playing 锁屏主卡片保持一致：直接取 LyricsCursor 的 activeIndex，
         // 它在主线程按时钟自动推进，不依赖可能滞后的 player.progress。
         var active = player.lyricsCursor.activeIndex
@@ -370,33 +385,23 @@ public final class LyraLiveActivityController {
         } else if let fallback = lines.lastIndex(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.time <= time + 0.15 }) {
             activeLine = fallback
         } else {
-            return ([], 0, 0)
+            return ([], [], 0, 0)
         }
-        let trim: (Int) -> String = { idx in
-            guard idx >= 0, idx < lines.count else { return "" }
-            return lines[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 二改：插件 v85/v86/v88 的五行稳定窗口——active 位于
+        // [windowStart+1, windowStart+4] 时窗口不移动，越界才重置到 active-2。
+        let maxStart = max(0, lines.count - 5)
+        if lyricWindowStart < 0 || lyricWindowStart > maxStart
+            || (activeLine < lyricWindowStart + 1 || activeLine > lyricWindowStart + 4) {
+            lyricWindowStart = max(0, min(activeLine - 2, maxStart))
         }
-        func nonEmpty(before i: Int) -> String {
-            var j = i - 1
-            while j >= 0 {
-                let t = trim(j)
-                if !t.isEmpty { return t }
-                j -= 1
-            }
-            return ""
-        }
-        func nonEmpty(after i: Int) -> String {
-            var j = i + 1
-            while j < lines.count {
-                let t = trim(j)
-                if !t.isEmpty { return t }
-                j += 1
-            }
-            return ""
-        }
-        let current = trim(activeLine)
-        guard !current.isEmpty else { return ([], 0, 0) }
-        return ([nonEmpty(before: activeLine), current, nonEmpty(after: activeLine)], activeLine, 1)
+        let start = lyricWindowStart
+        let end = min(lines.count, start + 5)
+        guard start < end else { return ([], [], 0, 0) }
+        let slice = Array(lines[start..<end])
+        let texts = slice.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let times = slice.map { $0.time }
+        let local = max(0, min(activeLine - start, texts.count - 1))
+        return (texts, times, start, local)
     }
 
     // MARK: - Artwork

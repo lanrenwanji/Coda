@@ -15,6 +15,12 @@ name: 构建未签名 IPA
 
 on:
   workflow_dispatch:
+  # 二改：只有改动 .ci-trigger/ 下文件才触发，避免普通代码 push 排队占机。
+  push:
+    branches:
+      - lyra
+    paths:
+      - ".ci-trigger/**"
 
 permissions:
   contents: write
