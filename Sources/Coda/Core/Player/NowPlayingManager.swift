@@ -3,6 +3,7 @@ import Foundation
 import MediaPlayer
 #if os(iOS)
 import AVFoundation
+import CoreImage
 import UIKit
 #endif
 
