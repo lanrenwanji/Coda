@@ -511,9 +511,12 @@ struct NowPlayingView: View {
     }
 
     private func portraitLayoutContent(size: CGSize) -> some View {
-        let isNarrow = size.width < 600
-        let inset: CGFloat = isNarrow ? 24 : min(72, size.width * 0.06)
-        let width = max(0, min(size.width - inset * 2, 960))
+        let screenBounds = UIScreen.main.bounds
+        let screenNarrowWidth = min(screenBounds.width, screenBounds.height)
+        let viewportWidth = min(size.width, screenNarrowWidth > 0 ? screenNarrowWidth : size.width)
+        let isNarrow = viewportWidth < 600
+        let inset: CGFloat = isNarrow ? 24 : min(72, viewportWidth * 0.06)
+        let width = max(0, min(viewportWidth - inset * 2, 960))
         // The header and panels share the progress bar's width, as on Mac.
         let contentWidth = portraitControlsWidth(availableWidth: width)
         let showsFullControls = iPadPanel == .lyrics && playlistTrack == nil
@@ -635,7 +638,7 @@ struct NowPlayingView: View {
         }
         .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 64 : 34)
         .padding(.bottom, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: viewportWidth, height: size.height)
         .clipped()
         .onChange(of: contentPage) { page in
             if !showsArtwork { portraitPageBehindArtwork = page }
@@ -1227,7 +1230,8 @@ struct NowPlayingView: View {
             }
             .frame(width: leftWidth, height: contentHeight, alignment: .top)
 
-            landscapeLyricsColumn(width: rightWidth, metrics: metrics)
+            landscapeLyricsColumn(width: rightWidth, metrics: metrics,
+                                      metadataBottomInset: rowBottomInset)
                 .frame(width: rightWidth, height: contentHeight, alignment: .top)
                 .padding(.trailing, layout.horizontalInset)
         }
@@ -1249,7 +1253,8 @@ struct NowPlayingView: View {
         return portraitControlsAutoHide(content, showsArtwork: false)
     }
 
-    private func landscapeLyricsColumn(width: CGFloat, metrics: ControlMetrics) -> some View {
+    private func landscapeLyricsColumn(width: CGFloat, metrics: ControlMetrics,
+                                       metadataBottomInset: CGFloat) -> some View {
         // portraitControlsWidth subtracts 16pt on iPhone; add it back so the
         // controls span the whole column.
         let controlsWidth = width + 16
@@ -1297,9 +1302,10 @@ struct NowPlayingView: View {
             .allowsHitTesting(!showsFullControls || !portraitControlsCollapsed)
             .accessibilityHidden(showsFullControls && portraitControlsCollapsed)
 
-            // 二改 beta18：横屏歌词页隐藏控件后同样保留底部进度条装扮。
+            // 二改 beta20：横屏歌词页隐藏控件后，底部进度条装扮与左侧歌曲信息底部对齐。
             if showsCollapsedProgressDecoration {
                 portraitCollapsedProgressDecoration(width: width)
+                    .offset(y: 6 - metadataBottomInset)
                     .transition(.opacity)
             }
         }

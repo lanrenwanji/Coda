@@ -1,1 +1,1 @@
-2026-12-20 beta20 center-volume fullscreen-no-crop landscape-no-lyrics
+2026-12-20 beta21 portrait-lyrics-viewport landscape-decoration-align
