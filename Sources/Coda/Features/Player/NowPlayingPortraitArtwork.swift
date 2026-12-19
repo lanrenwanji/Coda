@@ -70,6 +70,30 @@ struct NowPlayingPortraitArtwork: View {
     }
 }
 
+/// 二改 beta16：与锁屏全屏封面一致的播放页封面——aspect-fill 居中铺满整个屏幕，
+/// 不留方角卡片、不缩进、不显示上下模糊横带。
+struct NowPlayingFullBleedArtwork: View {
+    let image: PlatformImage?
+
+    var body: some View {
+        Color.black
+            .overlay {
+                if let image {
+                    Image(platformImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 64, weight: .light))
+                        .foregroundStyle(.white.opacity(0.28))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .accessibilityHidden(true)
+    }
+}
+
 struct PortraitArtworkFrameKey: PreferenceKey {
     static let defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {

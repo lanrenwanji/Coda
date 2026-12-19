@@ -158,7 +158,7 @@ private struct ProgressStyleSettingsPage: View {
                     } label: {
                         HStack(spacing: 10) {
                             LyraProgressStylePreview(style: style)
-                                .frame(width: 124, height: 46)
+                                .frame(width: 126, height: 54)
                                 .padding(.horizontal, 8)
                                 .background {
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)

@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import AVFAudio
+#endif
 
 #if os(iOS)
 // SPDX-License-Identifier: GPL-3.0-only
@@ -247,6 +250,34 @@ struct NowPlayingView: View {
                     }
                 }
                 .animation(.easeInOut(duration: 0.45), value: motionCover.cover)
+                .overlay {
+                    // 二改 beta16：播放页封面改为锁屏同款全屏效果——静态封面
+                    // aspect-fill 满屏铺满，动态封面未就绪时也先显示全屏静态封面。
+                    if usesPortraitLayout(size: size), portraitShowsArtwork,
+                       !showsMotionCover(size: size) {
+                        NowPlayingFullBleedArtwork(image: artworkImage)
+                            .transition(.opacity)
+                            .ignoresSafeArea()
+                    }
+                }
+                .overlay {
+                    if usesPortraitLayout(size: size), portraitShowsArtwork {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .black.opacity(0.28), location: 0),
+                                .init(color: .black.opacity(0.06), location: 0.22),
+                                .init(color: .black.opacity(0), location: 0.45),
+                                .init(color: .black.opacity(0.20), location: 0.66),
+                                .init(color: .black.opacity(0.72), location: 1),
+                            ],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .ignoresSafeArea()
+                    }
+                }
+                .animation(.easeInOut(duration: 0.24), value: portraitShowsArtwork)
                 #endif
         }
     }
@@ -298,23 +329,31 @@ struct NowPlayingView: View {
     /// Slider dimensions shared across devices; the iPhone also uses this spacing rhythm.
     private struct ControlMetrics {
         let scale: CGFloat
-        init(width: CGFloat) { scale = min(1.15, max(0.95, width / 356)) }
-        init(scale: CGFloat) { self.scale = scale }
-        var progressHeight: CGFloat { 50 * scale }
+        let progressBase: CGFloat
+        init(width: CGFloat, decorated: Bool = false) {
+            scale = min(1.15, max(0.95, width / 356))
+            progressBase = decorated ? 72 : 50
+        }
+        init(scale: CGFloat, decorated: Bool = false) {
+            self.scale = scale
+            progressBase = decorated ? 72 : 50
+        }
+        var progressHeight: CGFloat { progressBase * scale }
         var progressGap: CGFloat { 16 * scale }
         var transportHeight: CGFloat { 72 * scale }
-        var transportGap: CGFloat { 20 * scale }
+        var transportGap: CGFloat { 14 * scale }
         var volumeHeight: CGFloat { 28 * scale }
         var utilityGap: CGFloat { 4 * scale }
         var utilityHeight: CGFloat { 44 * scale }
         var trackHeight: CGFloat { 7 * scale }
-        var totalHeight: CGFloat { 234 * scale }
+        var totalHeight: CGFloat { (progressBase + 146) * scale }
     }
 
     private func playbackControls<Utility: View>(width: CGFloat, animated: Bool = false,
                                                  metrics: ControlMetrics? = nil,
                                                  @ViewBuilder utility: () -> Utility) -> some View {
-        let metrics = metrics ?? ControlMetrics(width: width)
+        let metrics = metrics ?? ControlMetrics(width: width,
+            decorated: settings.progressBarStyle != LyraProgressBarStyle.none)
         return VStack(spacing: 0) {
             controlLayer(animated: animated, offset: 180, showDelay: 0.025, hideDelay: 0.075) {
                 NowPlayingScrubber(showsRemainingTime: true, rowHeight: metrics.progressHeight,
@@ -325,10 +364,6 @@ struct NowPlayingView: View {
                 PlayerTransportControls(width: width, height: metrics.transportHeight)
             }
             Color.clear.frame(height: metrics.transportGap)
-            controlLayer(animated: animated, offset: 148, showDelay: 0.075, hideDelay: 0.025) {
-                volumeControl(rowHeight: metrics.volumeHeight, trackHeight: metrics.trackHeight)
-            }
-            Color.clear.frame(height: metrics.utilityGap)
             controlLayer(animated: animated, offset: 128, showDelay: 0.10, hideDelay: 0) {
                 utility().frame(height: metrics.utilityHeight)
             }
@@ -607,28 +642,17 @@ struct NowPlayingView: View {
         .accessibilityIdentifier("portraitNowPlaying")
     }
 
-    /// Artwork occupies the space above metadata and the same playback controls.
-    /// Its size follows the available height so small phones keep every control reachable.
+    /// 二改 beta16：封面页的封面改由 backdrop 层的锁屏同款全屏封面呈现，
+    /// 此处只负责把歌曲信息与底部控件空间压在封面之上。
     private func portraitArtworkContent(width: CGFloat, measuresArtwork: Bool = false) -> some View {
         GeometryReader { available in
             let controlsWidth = portraitControlsWidth(availableWidth: width)
-            let metrics = ControlMetrics(width: controlsWidth)
+            let metrics = ControlMetrics(width: controlsWidth,
+                decorated: settings.progressBarStyle != LyraProgressBarStyle.none)
             let controlsHeight = metrics.progressHeight + metrics.progressGap
-                + metrics.transportHeight + metrics.transportGap
-                + metrics.volumeHeight + metrics.utilityGap + metrics.utilityHeight
-            let coverSize = max(0, min(width,
-                available.size.height - controlsHeight - iPadMetadataHeight - 32))
+                + metrics.transportHeight + metrics.transportGap + metrics.utilityHeight
             VStack(spacing: 0) {
-                portraitArtworkLink(size: coverSize, expanded: true)
-                    .background {
-                        if measuresArtwork {
-                            GeometryReader { geometry in
-                                Color.clear.preference(key: PortraitArtworkFrameKey.self,
-                                    value: geometry.frame(in: .named("NowPlayingPortraitArtwork")))
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Spacer(minLength: 0)
                 NowPlayingTrackInfoRow(
                     onOpenDestination: openTrackDestination,
                     largeMetadata: true,
@@ -647,6 +671,14 @@ struct NowPlayingView: View {
                     .accessibilityHidden(true)
             }
             .frame(width: width, height: available.size.height)
+            .background {
+                if measuresArtwork {
+                    GeometryReader { geometry in
+                        Color.clear.preference(key: PortraitArtworkFrameKey.self,
+                            value: geometry.frame(in: .named("NowPlayingPortraitArtwork")))
+                    }
+                }
+            }
         }
     }
 
@@ -654,21 +686,12 @@ struct NowPlayingView: View {
     /// the 72pt song header; page details animate independently underneath it.
     @ViewBuilder
     private func portraitSharedArtwork(expanded: Bool, headerLeading: CGFloat) -> some View {
-        if portraitArtworkPageFrame.width > 0 {
-            let frame = expanded ? portraitArtworkPageFrame : CGRect(x: headerLeading, y: 0, width: 72, height: 72)
-            let pausedInset = expanded && !player.isPlaying ? frame.width * (1 - 0.74) / 2 : 0
-            let displayedFrame = frame.insetBy(dx: pausedInset, dy: pausedInset)
-            let motionReady = motionCover.isReady(for: player.currentTrack)
-            NowPlayingPortraitArtwork(image: artworkImage, isArtworkPage: expanded, isPlaying: player.isPlaying)
-                .frame(width: displayedFrame.width, height: displayedFrame.height)
-                .position(x: displayedFrame.midX, y: displayedFrame.midY)
+        if !expanded, portraitArtworkPageFrame.width > 0 {
+            let frame = CGRect(x: headerLeading, y: 0, width: 72, height: 72)
+            NowPlayingPortraitArtwork(image: artworkImage, isArtworkPage: false, isPlaying: player.isPlaying)
+                .frame(width: frame.width, height: frame.height)
+                .position(x: frame.midX, y: frame.midY)
                 .animation(PortraitPageMotion.artwork(reduced: reducePlayerMotion), value: expanded)
-                .animation(reducePlayerMotion ? nil : PortraitPageMotion.smooth(duration: 0.48),
-                           value: player.isPlaying)
-                // The motion cover takes over the page; the still cover comes
-                // back as it travels to the lyrics header.
-                .opacity(expanded && motionReady ? 0 : 1)
-                .animation(.easeInOut(duration: 0.35), value: expanded && motionReady)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -811,6 +834,7 @@ struct NowPlayingView: View {
                         iPadPanel = iPadPanel == .queue && playlistTrack == nil ? .lyrics : .queue
                         playlistTrack = nil
                     }
+                    PortraitVolumeButton()
                     iPadPanelButton("", label: "歌词",
                                     selected: iPadPanel == .lyrics && playlistTrack == nil,
                                     customIcon: Image("LyricsIcon").renderingMode(.template)) {
@@ -828,7 +852,7 @@ struct NowPlayingView: View {
 
     private var portraitModeUtilityBar: some View {
         HStack(spacing: 0) {
-            CurrentPlaybackDeviceButton(showsName: true, tint: Color.primary.opacity(0.82),
+            CurrentPlaybackDeviceButton(showsName: false, tint: Color.primary.opacity(0.82),
                                         iconSize: 15, controlWidth: 36, controlHeight: 36)
                 .padding(.horizontal, 1)
                 .background(Capsule().fill(Color.primary.opacity(0.06)))
@@ -853,6 +877,7 @@ struct NowPlayingView: View {
                     playlistTrack = nil
                     registerPortraitControlsActivity()
                 }
+                PortraitVolumeButton(onInteraction: { registerPortraitControlsActivity() })
             }
             .fixedSize(horizontal: true, vertical: false)
         }
@@ -1057,7 +1082,8 @@ struct NowPlayingView: View {
         let contentHeight = geometry(reserving: 0).contentHeight
         // Landscape height is scarce; size the controls by height so the
         // lyrics keep a usable band while the controls are showing.
-        let metrics = ControlMetrics(scale: min(1, max(0.72, contentHeight * 0.62 / 234)))
+        let metrics = ControlMetrics(scale: min(1, max(0.72, contentHeight * 0.62 / 218)),
+                                     decorated: settings.progressBarStyle != LyraProgressBarStyle.none)
         // The song row shares its center line with the right column's bottom
         // utility bar (device, comments, queue, lyrics), so the playlist and
         // favorite buttons sit level with them. A taller row may reach into
@@ -1313,7 +1339,7 @@ struct NowPlayingView: View {
                     .frame(height: plan.metadataHeight)
                     .padding(.bottom, plan.metadataGap)
                 NowPlayingScrubber(showsRemainingTime: true, rowHeight: plan.progressHeight,
-                                   trackHeight: trackHeight)
+                                   trackHeight: trackHeight, showsProgressDecoration: false)
                     .padding(.bottom, plan.progressGap)
                 PlayerTransportControls(width: controlsWidth, height: plan.transportHeight,
                                         maxGlyphScale: plan.scale)
@@ -1365,7 +1391,8 @@ struct NowPlayingView: View {
     private func compactLayout(size: CGSize) -> some View {
         let width = max(0, min(size.width - 64, 420))
         let artworkDim = max(0, min(width, size.height - 420))
-        let metrics = ControlMetrics(width: width)
+        let metrics = ControlMetrics(width: width,
+            decorated: settings.progressBarStyle != LyraProgressBarStyle.none)
         let showsContentPanel = showLyricsOnMobile || playlistTrack != nil || iPadPanel != .lyrics
         return VStack(spacing: Theme.Spacing.small) {
             if showsContentPanel {
@@ -2191,18 +2218,23 @@ struct NowPlayingScrubber: View {
     private func scrubber(fraction: Double, elapsed: TimeInterval, size: CGSize) -> some View {
         let decoration: LyraProgressBarStyle = showsProgressDecoration ? settings.progressBarStyle : .none
         let plain = decoration == LyraProgressBarStyle.none
+        // Reserve a tall band above the rail so the decoration can be expressive
+        // without ever touching the track. The rail stays in the bottom 24pt.
+        let decorationHeight = plain ? 24 : max(48, rowHeight - 18)
+        let baselineInset = 12 + trackHeight / 2 + 4
         return VStack(spacing: plain ? 5 : 0) {
-            ZStack {
+            ZStack(alignment: .bottom) {
                 if !plain {
                     LyraProgressDecorationView(
                         style: decoration, fraction: fraction,
                         isPlaying: player.isPlaying && !player.isBuffering && !isDragging,
-                        tint: tint
+                        tint: tint, baselineInset: baselineInset
                     )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 seekSlider(fraction: fraction)
             }
-            .frame(height: plain ? 24 : 32)
+            .frame(height: decorationHeight)
             // The dock title is centered 9.5pt above the summary's midpoint.
             .offset(y: alignsWithTrackSummary ? -(16 + 3) / 2 : 0)
 

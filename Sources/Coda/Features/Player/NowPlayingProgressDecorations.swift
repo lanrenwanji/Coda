@@ -7,6 +7,8 @@ struct LyraProgressDecorationView: View {
     let fraction: Double
     let isPlaying: Bool
     var tint: Color = .primary
+    /// 音浪基线距视图底部的距离；由滑轨位置计算，确保装饰停在进度条上方不重叠。
+    var baselineInset: CGFloat = 16
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -17,9 +19,11 @@ struct LyraProgressDecorationView: View {
             let time = animates ? timeline.date.timeIntervalSinceReferenceDate : 0
             let levels = animates ? liveLevels() : []
             Canvas { context, size in
+                let baselineY = max(4, size.height - baselineInset)
                 LyraProgressDecorationRenderer.draw(
                     style: style, fraction: fraction, time: time, levels: levels,
-                    moving: animates, tint: tint, in: &context, size: size
+                    moving: animates, tint: tint, baselineY: baselineY,
+                    in: &context, size: size
                 )
             }
         }
@@ -47,11 +51,13 @@ struct LyraProgressStylePreview: View {
             let time = moving ? timeline.date.timeIntervalSinceReferenceDate : 0
             Canvas { context, size in
                 let fraction = 0.42
+                let centerY = size.height / 2
+                let baselineY = max(4, centerY - 8)
                 LyraProgressDecorationRenderer.draw(
                     style: style, fraction: fraction, time: time, levels: [],
-                    moving: moving, tint: .white, in: &context, size: size
+                    moving: moving, tint: .white, baselineY: baselineY,
+                    in: &context, size: size
                 )
-                let centerY = size.height / 2
                 let trackHeight: CGFloat = 4
                 let baseRect = CGRect(x: 0, y: centerY - trackHeight / 2,
                                       width: size.width, height: trackHeight)
@@ -72,7 +78,7 @@ struct LyraProgressStylePreview: View {
 enum LyraProgressDecorationRenderer {
     static func draw(style: LyraProgressBarStyle, fraction: Double, time: Double,
                      levels: [Double], moving: Bool, tint: Color,
-                     in context: inout GraphicsContext, size: CGSize) {
+                     baselineY: CGFloat, in context: inout GraphicsContext, size: CGSize) {
         guard style != .none, size.width > 2, size.height > 2 else { return }
         let progress = CGFloat(min(max(fraction.isFinite ? fraction : 0, 0), 1))
         switch style {
@@ -80,13 +86,13 @@ enum LyraProgressDecorationRenderer {
             return
         case .beatSteps:
             drawBeatSteps(time: time, levels: levels, moving: moving, progress: progress,
-                          tint: tint, in: &context, size: size)
+                          tint: tint, baselineY: baselineY, in: &context, size: size)
         case .breathingWave:
             drawBreathingWave(time: time, levels: levels, moving: moving, progress: progress,
-                              tint: tint, in: &context, size: size)
+                              tint: tint, baselineY: baselineY, in: &context, size: size)
         case .flowingMelody:
             drawFlowingMelody(time: time, levels: levels, moving: moving, progress: progress,
-                              tint: tint, in: &context, size: size)
+                              tint: tint, baselineY: baselineY, in: &context, size: size)
         }
     }
 
@@ -104,35 +110,36 @@ enum LyraProgressDecorationRenderer {
     // MARK: 动感音阶
 
     private static func drawBeatSteps(time: Double, levels: [Double], moving: Bool,
-                                      progress: CGFloat, tint: Color,
+                                      progress: CGFloat, tint: Color, baselineY: CGFloat,
                                       in context: inout GraphicsContext, size: CGSize) {
         let count = 30
         let step = size.width / CGFloat(count)
-        let barWidth = min(2.4, max(1.5, step * 0.42))
-        let centerY = size.height / 2
-        let maxHeight = min(18, max(6, size.height * 0.44))
+        let barWidth = min(2.6, max(1.6, step * 0.44))
+        let availableHeight = max(4, baselineY - 1)
+        let maxHeight = min(34, max(10, availableHeight * 0.92))
 
         for index in 0..<count {
             let x = (Double(index) + 0.5) / Double(count)
             let position = CGFloat(x)
             let live = sampleLevel(levels, at: x)
-            let shimmer = moving ? 0.76 + 0.24 * sin(time * 3.1 + Double(index) * 0.66) : 0.88
+            let shimmer = moving ? 0.78 + 0.22 * sin(time * 3.1 + Double(index) * 0.66) : 0.90
             let synthetic: Double
             if levels.isEmpty {
                 let first = sin(x * 13.0 + time * 2.4)
                 let second = sin(x * 27.0 - time * 3.2 + 0.7)
-                let envelope = 0.62 + 0.38 * abs(sin(x * 3.4 - time * 0.9))
-                synthetic = 0.18 + 0.58 * abs(first * 0.6 + second * 0.4) * envelope
+                let envelope = 0.64 + 0.36 * abs(sin(x * 3.4 - time * 0.9))
+                synthetic = 0.22 + 0.64 * abs(first * 0.6 + second * 0.4) * envelope
             } else {
                 synthetic = live
             }
             let animated = levels.isEmpty ? synthetic : live
-            let level = min(max(animated * shimmer, 0.04), 1)
-            let height = max(2, maxHeight * CGFloat(level) + 2)
+            let boosted = pow(min(max(animated, 0), 1), 0.70)
+            let level = min(max(boosted * shimmer, 0.06), 1)
+            let height = min(availableHeight, max(3, maxHeight * CGFloat(level) + 3))
             let rect = CGRect(x: CGFloat(index) * step + (step - barWidth) / 2,
-                              y: centerY - height, width: barWidth, height: height)
+                              y: baselineY - height, width: barWidth, height: height)
             let played = position <= progress
-            let opacity = played ? 0.90 : 0.27
+            let opacity = played ? 0.92 : 0.30
             context.fill(RoundedRectangle(cornerRadius: barWidth / 2).path(in: rect),
                          with: .color(tint.opacity(opacity)))
         }
@@ -141,16 +148,16 @@ enum LyraProgressDecorationRenderer {
     // MARK: 呼吸音浪
 
     private static func drawBreathingWave(time: Double, levels: [Double], moving: Bool,
-                                          progress: CGFloat, tint: Color,
+                                          progress: CGFloat, tint: Color, baselineY: CGFloat,
                                           in context: inout GraphicsContext, size: CGSize) {
         let steps = 48
-        let centerY = size.height / 2
-        let maxHeight = min(18, max(6, size.height * 0.45))
+        let availableHeight = max(4, baselineY - 1)
+        let maxHeight = min(36, max(10, availableHeight * 0.94))
 
         for layer in 0..<3 {
             let layerValue = Double(layer)
             var path = Path()
-            path.move(to: CGPoint(x: 0, y: centerY))
+            path.move(to: CGPoint(x: 0, y: baselineY))
             for step in 0...steps {
                 let x = Double(step) / Double(steps)
                 let live = sampleLevel(levels, at: x)
@@ -160,28 +167,29 @@ enum LyraProgressDecorationRenderer {
                     - time * (1.10 + layerValue * 0.20) + layerValue * 1.3)
                 let breath = moving
                     ? 0.68 + 0.32 * sin(time * 1.42 - layerValue * 0.55)
-                    : 0.80
+                    : 0.82
                 let audio: Double
                 if levels.isEmpty {
-                    audio = 0.28 + 0.28 * abs(sin(x * 9.0 + time * 1.25 + layerValue * 1.35))
+                    audio = 0.30 + 0.30 * abs(sin(x * 9.0 + time * 1.25 + layerValue * 1.35))
                 } else {
                     audio = live
                 }
-                let amplitude = min(1.0, max(0.08,
-                    0.17 + (wave + echo) * 0.23 * breath + audio * 0.36 * breath))
-                let height = max(1, maxHeight * CGFloat(amplitude) * (0.74 + 0.17 * CGFloat(layer)))
-                path.addLine(to: CGPoint(x: CGFloat(x) * size.width, y: centerY - height))
+                let amplitude = min(1.0, max(0.12,
+                    0.22 + (wave + echo) * 0.25 * breath + audio * 0.38 * breath))
+                let height = min(availableHeight,
+                    max(1, maxHeight * CGFloat(amplitude) * (0.78 + 0.16 * CGFloat(layer))))
+                path.addLine(to: CGPoint(x: CGFloat(x) * size.width, y: baselineY - height))
             }
-            path.addLine(to: CGPoint(x: size.width, y: centerY))
+            path.addLine(to: CGPoint(x: size.width, y: baselineY))
             path.closeSubpath()
 
-            let baseOpacity = 0.10 + Double(layer) * 0.035
+            let baseOpacity = 0.11 + Double(layer) * 0.04
             context.fill(path, with: .color(tint.opacity(baseOpacity)))
             guard progress > 0 else { continue }
             context.drawLayer { layerContext in
                 layerContext.clip(to: Path(CGRect(x: 0, y: 0,
                     width: size.width * progress, height: size.height)))
-                layerContext.fill(path, with: .color(tint.opacity(0.21 + Double(layer) * 0.075)))
+                layerContext.fill(path, with: .color(tint.opacity(0.24 + Double(layer) * 0.085)))
             }
         }
     }
@@ -189,11 +197,11 @@ enum LyraProgressDecorationRenderer {
     // MARK: 灵动旋律
 
     private static func drawFlowingMelody(time: Double, levels: [Double], moving: Bool,
-                                          progress: CGFloat, tint: Color,
+                                          progress: CGFloat, tint: Color, baselineY: CGFloat,
                                           in context: inout GraphicsContext, size: CGSize) {
         let steps = 52
-        let centerY = size.height / 2
-        let maxHeight = min(18, max(6, size.height * 0.46))
+        let availableHeight = max(4, baselineY - 1)
+        let maxHeight = min(38, max(10, availableHeight * 0.95))
 
         for line in 0..<3 {
             let lineValue = Double(line)
@@ -205,28 +213,29 @@ enum LyraProgressDecorationRenderer {
                     + time * (1.65 + lineValue * 0.44) + lineValue * 1.25)
                 let overtone = 0.36 * sin(x * .pi * 2 * (2.42 + lineValue * 0.18)
                     - time * (1.12 + lineValue * 0.24) + lineValue * 0.7)
-                let synthetic = 0.34 + 0.30 * sin(x * 7.0 + time * 1.4 + lineValue * 1.5)
+                let synthetic = 0.36 + 0.32 * sin(x * 7.0 + time * 1.4 + lineValue * 1.5)
                 let energy = levels.isEmpty ? synthetic : live
                 let vertical = 0.50
                     + (main * 0.34 + overtone * 0.18) * (moving ? 1 : 0.55)
                     + (energy - 0.25) * 0.22
                 let normalized = min(max(vertical, 0.08), 0.96)
-                let height = CGFloat(normalized) * maxHeight * (0.86 + 0.10 * CGFloat(line))
-                let point = CGPoint(x: CGFloat(x) * size.width, y: centerY - height)
+                let height = min(availableHeight,
+                    CGFloat(normalized) * maxHeight * (0.90 + 0.08 * CGFloat(line)))
+                let point = CGPoint(x: CGFloat(x) * size.width, y: baselineY - height)
                 if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
             }
 
-            let lineWidth = 1.7 - CGFloat(line) * 0.25
+            let lineWidth = 2.0 - CGFloat(line) * 0.28
             let style = StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-            context.stroke(path, with: .color(tint.opacity(0.25)), style: style)
+            context.stroke(path, with: .color(tint.opacity(0.28)), style: style)
             guard progress > 0 else { continue }
             context.drawLayer { layerContext in
                 layerContext.clip(to: Path(CGRect(x: 0, y: 0,
                     width: size.width * progress, height: size.height)))
-                let glowStyle = StrokeStyle(lineWidth: lineWidth + 4,
+                let glowStyle = StrokeStyle(lineWidth: lineWidth + 4.5,
                                             lineCap: .round, lineJoin: .round)
-                layerContext.stroke(path, with: .color(tint.opacity(0.11)), style: glowStyle)
-                layerContext.stroke(path, with: .color(tint.opacity(0.94 - Double(line) * 0.16)),
+                layerContext.stroke(path, with: .color(tint.opacity(0.13)), style: glowStyle)
+                layerContext.stroke(path, with: .color(tint.opacity(0.95 - Double(line) * 0.16)),
                                     style: style)
             }
         }
