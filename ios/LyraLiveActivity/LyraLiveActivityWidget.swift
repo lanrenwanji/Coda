@@ -16,7 +16,7 @@ struct LyraLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LyraActivityAttributes.self) { context in
             LyraLockScreenCard(state: context.state)
-                .activityBackgroundTint(Color.black.opacity(0.4))
+                .activityBackgroundTint(Color.black.opacity(0.3))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
@@ -74,103 +74,61 @@ struct LyraLiveActivityWidget: Widget {
     }
 }
 
-// MARK: - 锁屏卡片（全屏封面 + 歌词）
+// MARK: - 锁屏卡片（紧凑歌词条；全屏封面由系统 Now Playing 全屏封面呈现）
 
 struct LyraLockScreenCard: View {
     let state: LyraActivityAttributes.ContentState
 
+    private var activeLyric: String? {
+        guard state.showLyrics,
+              state.lyricActive >= 0,
+              state.lyricActive < state.lyricTexts.count else { return nil }
+        let line = state.lyricTexts[state.lyricActive].trimmingCharacters(in: .whitespacesAndNewlines)
+        return line.isEmpty ? nil : line
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.title)
-                        .font(.system(size: 16, weight: .bold))
+        VStack(spacing: 7) {
+            if let lyric = activeLyric {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    Text(lyric)
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Text(state.subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.78))
-                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                    LyraEqualizer(
+                        levels: state.waveLevels,
+                        phase: state.wavePhase,
+                        isPlaying: state.isPlaying
+                    )
+                    .frame(width: 16, height: 14)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 6)
-                Button(intent: LyraLiveFavoriteIntent()) {
-                    Image(systemName: state.isLoved ? "heart.fill" : "heart")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(state.isLoved ? Color.pink : Color.white.opacity(0.9))
-                        .frame(width: 30, height: 30)
-                }
-                .buttonStyle(.plain)
-            }
-
-            if state.showLyrics, !state.lyricTexts.isEmpty {
-                LyraLockLyrics(state: state)
+                Text("\(state.title) · \(state.subtitle)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                Text(state.title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                Text(state.subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .center)
             }
 
             LyraProgress(state: state)
             LyraControls(state: state, compact: false)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
-        .background {
-            ZStack {
-                LyraCoverBackground(base64: state.artworkBase64)
-                    .ignoresSafeArea()
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.18), location: 0.0),
-                        .init(color: .black.opacity(0.46), location: 0.45),
-                        .init(color: .black.opacity(0.82), location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea()
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-    }
-}
-
-/// 全屏铺满的封面背景（动态封面时 base64 会随播放逐帧刷新）。
-struct LyraCoverBackground: View {
-    let base64: String?
-
-    var body: some View {
-        GeometryReader { geo in
-            if let base64, let data = Data(base64Encoded: base64), let image = UIImage(data: data) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-            } else {
-                LinearGradient(
-                    colors: [Color(red: 0.93, green: 0.45, blue: 0.62), Color(red: 0.45, green: 0.35, blue: 0.86)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            }
-        }
-    }
-}
-
-struct LyraLockLyrics: View {
-    let state: LyraActivityAttributes.ContentState
-
-    var body: some View {
-        VStack(spacing: 2) {
-            ForEach(Array(state.lyricTexts.enumerated()), id: \.offset) { index, line in
-                let isActive = index == state.lyricActive
-                Text(line)
-                    .font(.system(size: isActive ? 15 : 11, weight: isActive ? .semibold : .regular))
-                    .foregroundStyle(Color.white.opacity(isActive ? 1 : 0.52))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            }
-        }
-        .frame(height: 46)
-        .clipped()
     }
 }
 
@@ -198,7 +156,12 @@ struct LyraProgress: View {
     var body: some View {
         let duration = max(state.duration, 0.1)
         let elapsed = min(max(state.elapsed, 0), duration)
+        let remaining = max(0, duration - elapsed)
         HStack(spacing: 8) {
+            Text(Self.timeText(elapsed))
+                .font(.system(size: 10, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.72))
             if state.isPlaying {
                 let start = state.timestamp.addingTimeInterval(-elapsed)
                 ProgressView(
@@ -223,7 +186,7 @@ struct LyraProgress: View {
                 }
                 .frame(height: 4)
             }
-            Text(Self.timeText(elapsed))
+            Text("-\(Self.timeText(remaining))")
                 .font(.system(size: 10, weight: .medium))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.72))
@@ -242,7 +205,16 @@ struct LyraControls: View {
     let compact: Bool
 
     var body: some View {
-        HStack(spacing: compact ? 28 : 34) {
+        HStack(spacing: compact ? 28 : 22) {
+            if !compact {
+                Button(intent: LyraLiveFavoriteIntent()) {
+                    Image(systemName: state.isLoved ? "star.fill" : "star")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(state.isLoved ? Color.yellow : Color.white.opacity(0.9))
+                        .frame(width: 30, height: 26)
+                }
+                .buttonStyle(.plain)
+            }
             Spacer(minLength: 0)
             Button(intent: LyraLivePreviousIntent()) {
                 Image(systemName: "backward.fill")

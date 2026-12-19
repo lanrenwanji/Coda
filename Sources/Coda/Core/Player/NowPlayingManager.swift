@@ -1,6 +1,10 @@
 import Combine
 import Foundation
 import MediaPlayer
+#if os(iOS)
+import AVFoundation
+import UIKit
+#endif
 
 /// System Now Playing integration: media keys, Control Center, lock-screen metadata.
 @MainActor
@@ -9,6 +13,7 @@ final class NowPlayingManager {
 
     private weak var player: PlayerService?
     private var artworkTask: Task<Void, Never>?
+    private var motionTask: Task<Void, Never>?
     private var playbackStateCancellables: Set<AnyCancellable> = []
     private var info: [String: Any] = [:]
 
@@ -122,6 +127,15 @@ final class NowPlayingManager {
                 }
             }
             .store(in: &playbackStateCancellables)
+
+        // 二改：动态封面开关变化时立刻重算锁屏全屏动态封面。
+        SettingsManager.shared.$motionCoverEnabled
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.prepareAnimatedArtwork(for: self?.player?.currentTrack)
+            }
+            .store(in: &playbackStateCancellables)
     }
 
     /// Reflects the current track's hearted state on the like command.
@@ -151,21 +165,84 @@ final class NowPlayingManager {
         refreshLikeState()
 
         artworkTask?.cancel()
+        motionTask?.cancel()
+        motionTask = nil
         // 1024px: the lock screen's tap-to-fullscreen artwork presentation
         // needs high-resolution art to engage.
-        guard let url = track.album.picUrl?.resizedImageURL(1024) else { return }
-        artworkTask = Task { [weak self] in
-            let apply: ImageCache.CachedImageHandler = { [weak self] image in
-                guard let self, !Task.isCancelled else { return }
-                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                self.info[MPMediaItemPropertyArtwork] = artwork
-                MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
-            }
-            if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {
-                apply(image)
+        if let url = track.album.picUrl?.resizedImageURL(1024) {
+            artworkTask = Task { [weak self] in
+                let apply: ImageCache.CachedImageHandler = { [weak self] image in
+                    guard let self, !Task.isCancelled else { return }
+                    let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    self.info[MPMediaItemPropertyArtwork] = artwork
+                    MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
+                }
+                if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {
+                    apply(image)
+                }
             }
         }
+        // 二改：iOS 26 锁屏全屏动态封面（MPMediaItemAnimatedArtwork，3:4 竖版）。
+        prepareAnimatedArtwork(for: track)
     }
+
+    /// 二改：把 Lyra 已匹配/缓存的 Apple Music 动态封面视频提供给系统，
+    /// iOS 26 锁屏点开封面后以全屏动态封面呈现（3:4 竖版视频）。
+    private func prepareAnimatedArtwork(for track: Track?) {
+        motionTask?.cancel()
+        motionTask = nil
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        }
+        guard #available(iOS 26.0, *), let track, SettingsManager.shared.motionCoverEnabled else { return }
+        let trackID = track.id
+        if let cached = MotionCoverStore.shared.cached(for: track) {
+            applyAnimatedArtwork(videoURL: cached, trackID: trackID)
+            return
+        }
+        motionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let url = await MotionCoverStore.shared.video(for: track) else { return }
+            guard !Task.isCancelled, self.player?.currentTrack?.id == trackID else { return }
+            self.applyAnimatedArtwork(videoURL: url, trackID: trackID)
+        }
+        #endif
+    }
+
+    #if os(iOS) && compiler(>=6.2)
+    @available(iOS 26.0, *)
+    private func applyAnimatedArtwork(videoURL: URL, trackID: Int) {
+        guard player?.currentTrack?.id == trackID else { return }
+        guard FileManager.default.fileExists(atPath: videoURL.path) else { return }
+        guard MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) else { return }
+        let artworkID = "lyra.motion." + videoURL.deletingPathExtension().lastPathComponent
+        let artwork = MPMediaItemAnimatedArtwork(
+            artworkID: artworkID,
+            previewImageRequestHandler: { requestedSize in
+                await Self.previewFrame(of: videoURL, matching: requestedSize)
+            },
+            videoAssetFileURLRequestHandler: { _ in
+                FileManager.default.fileExists(atPath: videoURL.path) ? videoURL : nil
+            }
+        )
+        info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = artwork
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        RunLog.info(.playback, "已启用锁屏全屏动态封面（3:4）: \(videoURL.lastPathComponent)")
+    }
+
+    /// 预览图必须与 3:4 视频同比例，否则系统会忽略动态封面退回静态图。
+    private static func previewFrame(of url: URL, matching size: CGSize) async -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        if size.width > 0, size.height > 0 {
+            generator.maximumSize = size
+        }
+        guard let result = try? await generator.image(at: .zero) else { return nil }
+        return UIImage(cgImage: result.image)
+    }
+    #endif
 
     func updateElapsed(_ elapsed: TimeInterval, rate: Double) {
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
@@ -177,6 +254,8 @@ final class NowPlayingManager {
     func clear() {
         artworkTask?.cancel()
         artworkTask = nil
+        motionTask?.cancel()
+        motionTask = nil
         info = [:]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped

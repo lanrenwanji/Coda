@@ -1,5 +1,4 @@
 #if os(iOS)
-import AVFoundation
 import AVKit
 import ActivityKit
 import CoreFoundation
@@ -25,14 +24,6 @@ public final class LyraLiveActivityController {
     private var artworkTrackID: Int?
     private var artworkBase64: String?
     private var artworkCache: [Int: String] = [:]
-
-    // 动态封面：把 Apple Music 动态封面视频按当前播放时间抽帧，节流编码进
-    // artworkBase64，锁屏全屏背景随播放逐帧变化。
-    private var motionURL: URL?
-    private var motionTask: Task<Void, Never>?
-    private var motionDuration: Double = 0
-    private var motionGenerator: AVAssetImageGenerator?
-    private var generatingFrame = false
 
     private let keeper = LyraBackgroundKeeper()
 
@@ -159,9 +150,6 @@ public final class LyraLiveActivityController {
 
         let now = Date()
         let elapsed = max(0, player.progress)
-        if motionURL != nil, player.isPlaying {
-            refreshMotionFrame(at: elapsed)
-        }
         let interval: TimeInterval = player.isPlaying ? 0.75 : 2.0
         guard now.timeIntervalSince(lastPush) >= interval else { return }
         lastPush = now
@@ -257,29 +245,10 @@ public final class LyraLiveActivityController {
         guard artworkTrackID != track.id else { return }
         artworkTrackID = track.id
         artworkBase64 = artworkCache[track.id]
-        motionURL = nil
-        motionGenerator = nil
-        motionDuration = 0
-        generatingFrame = false
-        motionTask?.cancel()
-        motionTask = nil
-
         let trackID = track.id
 
-        // 动态封面：已经匹配过视频直接启用；开了「动态封面」时后台匹配并下载。
-        if let cached = MotionCoverStore.shared.cached(for: track) {
-            configureMotion(url: cached, trackID: trackID)
-        } else if SettingsManager.shared.motionCoverEnabled {
-            motionTask = Task { @MainActor in
-                guard let url = await MotionCoverStore.shared.video(for: track) else { return }
-                guard self.artworkTrackID == trackID else { return }
-                self.configureMotion(url: url, trackID: trackID)
-                self.lastPush = .distantPast
-                self.tick()
-            }
-        }
-
-        // 静态封面（同时作为动态封面的首帧兜底）。
+        // 静态封面：只用作灵动岛缩略图；锁屏全屏动态封面由系统 Now Playing 的
+        // MPMediaItemAnimatedArtwork（NowPlayingManager）接管。
         if artworkCache[track.id] == nil,
            let pic = track.album.picUrl, !pic.isEmpty,
            let url = pic.resizedImageURL(600) ?? URL(string: pic) {
@@ -288,52 +257,10 @@ public final class LyraLiveActivityController {
                 guard self.artworkTrackID == trackID else { return }
                 guard let image, let encoded = Self.encodedArtwork(image, maxEncodedLength: 2600) else { return }
                 self.artworkCache[trackID] = encoded
-                if self.motionURL == nil { self.artworkBase64 = encoded }
+                self.artworkBase64 = encoded
                 self.lastPush = .distantPast
                 self.tick()
             }
-        }
-    }
-
-    private func configureMotion(url: URL, trackID: Int) {
-        motionURL = url
-        motionDuration = 0
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 220, height: 220)
-        let tolerance = CMTime(seconds: 0.35, preferredTimescale: 600)
-        generator.requestedTimeToleranceBefore = tolerance
-        generator.requestedTimeToleranceAfter = tolerance
-        motionGenerator = generator
-        Task { @MainActor in
-            let duration = (try? await AVURLAsset(url: url).load(.duration))?.seconds ?? 0
-            guard self.artworkTrackID == trackID, self.motionURL == url else { return }
-            self.motionDuration = duration.isFinite && duration > 0 ? duration : 0
-            self.refreshMotionFrame(at: PlayerService.shared.progress)
-        }
-    }
-
-    private func refreshMotionFrame(at time: TimeInterval) {
-        guard let url = motionURL, let generator = motionGenerator, !generatingFrame, let trackID = artworkTrackID else { return }
-        let videoTime: TimeInterval
-        if motionDuration > 0 {
-            videoTime = max(0, time).truncatingRemainder(dividingBy: motionDuration)
-        } else {
-            videoTime = max(0, time)
-        }
-        generatingFrame = true
-        let cmTime = CMTime(seconds: videoTime, preferredTimescale: 600)
-        Task { @MainActor in
-            defer { self.generatingFrame = false }
-            guard let result = try? await generator.image(at: cmTime) else { return }
-            guard self.artworkTrackID == trackID, self.motionURL == url else { return }
-            let image = UIImage(cgImage: result.image)
-            guard let encoded = Self.encodedArtwork(image, maxEncodedLength: 2600) else { return }
-            guard self.artworkBase64 != encoded else { return }
-            self.artworkBase64 = encoded
-            self.artworkCache[trackID] = encoded
-            self.lastPush = .distantPast
-            self.tick()
         }
     }
 

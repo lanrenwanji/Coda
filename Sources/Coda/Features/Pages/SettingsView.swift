@@ -223,14 +223,14 @@ private struct GeneralSettingsPage: View {
                 Text("原始版本：系统原样；滚动收缩：向下滚动时自动收起底栏（iOS 26 原生底栏）；Safari 风格：悬浮胶囊底栏。")
             }
             Section {
-                toggle("锁屏 / 灵动岛实时活动", detail: "在锁屏和灵动岛显示正在播放的歌曲、全屏封面与控制按钮", isOn: $settings.liveActivityEnabled)
+                toggle("锁屏 / 灵动岛实时活动", detail: "在锁屏歌词卡片和灵动岛显示正在播放的歌曲、歌词与控制按钮", isOn: $settings.liveActivityEnabled)
                 if settings.liveActivityEnabled {
-                    toggle("锁屏显示歌词", detail: "在锁屏实时活动中居中滚动显示当前歌词", isOn: $settings.lockScreenLyricsEnabled)
+                    toggle("锁屏显示歌词", detail: "在锁屏实时活动卡片中显示当前歌词", isOn: $settings.lockScreenLyricsEnabled)
                 }
             } header: {
                 Text("实时活动")
             } footer: {
-                Text("播放时若开启「动态封面」，锁屏全屏封面会随播放动态变化；后台刷新需要在系统设置中允许定位权限。")
+                Text("锁屏全屏封面由系统 Now Playing 呈现（iOS 26）：点锁屏上的大封面即可全屏展开；开启「动态封面」并匹配到动态封面时，全屏封面会随播放动态变化。后台刷新需要在系统设置中允许定位权限。")
             }
             Section {
                 toggle("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
@@ -241,7 +241,7 @@ private struct GeneralSettingsPage: View {
             }
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
-                    toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
+                    toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面和锁屏全屏封面中显示", isOn: $settings.motionCoverEnabled)
                 } header: {
                     Text("实验性功能")
                 } footer: {
