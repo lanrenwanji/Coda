@@ -387,11 +387,12 @@ public final class LyraLiveActivityController {
         } else {
             return ([], [], 0, 0)
         }
-        // 二改：插件 v85/v86/v88 的五行稳定窗口——active 位于
-        // [windowStart+1, windowStart+4] 时窗口不移动，越界才重置到 active-2。
+        // 二改：插件 v90 的五行稳定窗口——active 位于
+        // [windowStart+2, windowStart+3] 时窗口不移动，越界才重置到 active-2。
+        // 否则 active 会落到局部第 4 行，锁屏卡片只剩上一行+当前行、下方留空。
         let maxStart = max(0, lines.count - 5)
         if lyricWindowStart < 0 || lyricWindowStart > maxStart
-            || (activeLine < lyricWindowStart + 1 || activeLine > lyricWindowStart + 4) {
+            || (activeLine < lyricWindowStart + 2 || activeLine > lyricWindowStart + 3) {
             lyricWindowStart = max(0, min(activeLine - 2, maxStart))
         }
         let start = lyricWindowStart

@@ -47,15 +47,17 @@ struct KaraokeGlyphRenderer {
             case sung = 2
         }
 
-        /// 二改：按参考视频逐帧测得的 QQ 轻盈动效。
-        /// 整行激活后，从第一个字开始以约 0.078 秒/字的速度向右传过一道
-        /// 纵向压缩波纹（字高瞬时压到约 76%，底部基线不动，再回弹）。
-        /// 该波纹覆盖整句所有字（含尚未唱到的字）；已唱字同时永久上浮约
-        /// 0.07em 并略微放大，当前白字也只放大不上浮。
+        /// 二改：QQ 音乐新版歌词视图（LineFeedAnimationLyricView）的实测参数。
+        /// 1) 行动画：每颗字从被激活起用 420ms 的 cubic-bezier(0.3, 0.98, 1, 1)
+        ///    从普通字号过渡到高亮字号（实测终态约 1.06 倍、上浮约 0.03em），
+        ///    不再在音节边界瞬间跳大。
+        /// 2) 整行波纹：行首开始以约 0.078 秒/字向右传播一次纵向压缩回弹，
+        ///    每字从自身激活时刻起 0.86 秒内压到约 76% 再回到 100%，
+        ///    底边基线跟随高亮上浮；覆盖整句（含尚未唱到的字）。
         func qqState(at time: TimeInterval, reduced: Bool,
                      waveAnchor: TimeInterval) -> (kind: QQKind, scaleX: CGFloat, scaleY: CGFloat, lift: CGFloat) {
-            let start = timings.map { min($0.startTime, $0.syllableStartTime) }.min() ?? 0
-            let end = max(timings.map { max($0.endTime, $0.syllableEndTime) }.max() ?? start, start + 0.08)
+            let start = timings.map { min($0.startTime, $0.syllableStartTime, $0.wordStartTime) }.min() ?? 0
+            let end = max(timings.map { max($0.endTime, $0.syllableEndTime, $0.wordEndTime) }.max() ?? start, start + 0.08)
             let kind: QQKind
             if time < start {
                 kind = .unsung
@@ -64,18 +66,42 @@ struct KaraokeGlyphRenderer {
             } else {
                 kind = .sung
             }
-            let baseScale: CGFloat = kind == .unsung ? 1 : 1.06
-            let lift: CGFloat = kind == .sung ? 0.07 : 0
+            // 与 QQ 音乐 LineFeedAnimationLyricView 的 mAnimationInterpolator 一致：
+            // PathInterpolatorCompat.create(0.3f, 0.98f, 1.0f, 1.0f)，时长 420ms。
+            let elapsed = time - start
+            let progress: CGFloat
+            if elapsed <= 0 {
+                progress = 0
+            } else if elapsed >= 0.42 {
+                progress = 1
+            } else {
+                progress = CGFloat(Self.qqCurve(elapsed / 0.42))
+            }
+            let baseScale: CGFloat = 1 + 0.06 * progress
+            let lift: CGFloat = 0.03 * progress
             var waveY: CGFloat = 1
             if !reduced {
-                let localStart = waveAnchor - 0.05 + Double(order) * 0.078
+                let localStart = waveAnchor + Double(order) * 0.078
                 let p = time - localStart
-                if p > 0, p < 0.82 {
-                    let envelope = sin(Double.pi * p / 0.82)
+                if p > 0, p < 0.86 {
+                    let envelope = sin(Double.pi * p / 0.86)
                     waveY = CGFloat(1 - 0.24 * envelope * envelope)
                 }
             }
             return (kind, baseScale, baseScale * waveY, lift)
+        }
+
+        /// cubic-bezier(0.3, 0.98, 1, 1)：输入时间进度，输出与 QQ 音乐
+        /// PathInterpolatorCompat 相同的插值进度。
+        private static func qqCurve(_ x: Double) -> Double {
+            let x1 = 0.3, y1 = 0.98, x2 = 1.0, y2 = 1.0
+            var lo = 0.0, hi = 1.0, t = x
+            for _ in 0..<24 {
+                let bx = 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t
+                if bx < x { lo = t } else { hi = t }
+                t = (lo + hi) * 0.5
+            }
+            return 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t
         }
 
         func phase(at time: TimeInterval, reduced: Bool) -> KaraokeGlyphVisualState.State {
@@ -385,6 +411,22 @@ struct KaraokeGlyphRenderer {
             context.setAlpha(qqLightEnabled ? 0.34 : 0.36)
             context.draw(tile.image, in: rect)
         case .current:
+            // 当前字亮白阶段带 QQ 音乐的柔光：在字后叠一层模糊白色轮廓。
+            if let glow = tile.glow.glow(for: tile, blur: size * 0.22, scale: tileScale) {
+                #if os(iOS)
+                let glowRect = CGRect(
+                    x: glow.rect.minX - tile.rect.minX - tile.rect.width / 2,
+                    y: glow.rect.minY - tile.rect.minY - tile.rect.height,
+                    width: glow.rect.width, height: glow.rect.height)
+                #else
+                let glowRect = CGRect(
+                    x: glow.rect.minX - tile.rect.minX - tile.rect.width / 2,
+                    y: glow.rect.minY - tile.rect.minY,
+                    width: glow.rect.width, height: glow.rect.height)
+                #endif
+                context.setAlpha(0.82)
+                context.draw(glow.image, in: glowRect)
+            }
             context.setAlpha(1)
             context.draw(tile.image, in: rect)
         case .sung:

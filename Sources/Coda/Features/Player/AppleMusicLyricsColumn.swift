@@ -980,7 +980,8 @@ private struct AppleMusicLyricRow: View, Equatable {
             // on every wipe frame drops frames.
             .shadow(color: qq || qqLight ? .clear : Color.white.opacity(glows ? 0.14 : 0),
                     radius: glows && !qq ? 12 : 0)
-            .animation(reduceMotion ? nil : (qq ? .easeInOut(duration: 0.22) : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18)),
+            .animation(reduceMotion ? nil : (qq ? .timingCurve(0.3, 0.98, 1, 1, duration: 0.42)
+                                                    : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18)),
                        value: opacity)
             .blur(radius: blur)
             // Drop blur instantly when a transition starts; ease it back afterwards.
