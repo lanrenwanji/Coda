@@ -126,7 +126,7 @@ struct QQNewStylePalette {
         }
         return Palette(
             background: rgb(entry.darkBackground),
-            text: rgb(1, 1, 1),
+            text: RGB(r: 1, g: 1, b: 1),
             highlight: rgb(entry.darkHighlight))
     }
 
