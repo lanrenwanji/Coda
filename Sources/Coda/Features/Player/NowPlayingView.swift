@@ -957,15 +957,6 @@ struct NowPlayingView: View {
                         playlistTrack = nil
                     }
                     PortraitVolumeButton()
-                    iPadPanelButton("", label: "歌词",
-                                    selected: iPadPanel == .lyrics && playlistTrack == nil,
-                                    customIcon: Image("LyricsIcon").renderingMode(.template)) {
-                        playlistTrack = nil
-                        iPadPanel = .lyrics
-                    }
-                    .accessibilityValue(iPadPanel == .lyrics && playlistTrack == nil ? "已显示" : "已收起")
-                    .accessibilityHint("显示歌词")
-                    .accessibilityIdentifier("portraitLyricsToggle")
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }

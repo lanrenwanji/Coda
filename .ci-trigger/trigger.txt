@@ -1,1 +1,1 @@
-2026-12-20 beta19 inset-cover-card lockscreen-fullscreen compact-arrowless-volume
+2026-12-20 beta20 center-volume fullscreen-no-crop landscape-no-lyrics

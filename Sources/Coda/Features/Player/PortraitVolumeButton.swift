@@ -84,13 +84,13 @@ struct PortraitVolumePanelOverlay: View {
             let anchor = model.anchor.width > 0
                 ? model.anchor
                 : CGRect(x: geo.size.width - 60, y: geo.size.height - 120, width: 34, height: 34)
-            ZStack(alignment: .bottomTrailing) {
+            ZStack(alignment: .bottom) {
                 Color.black.opacity(0.001)
                     .contentShape(Rectangle())
                     .onTapGesture { model.dismiss() }
                 PortraitVolumePanelContent()
-                    .padding(.bottom, max(0, geo.size.height - anchor.minY + 10))
-                    .padding(.trailing, max(12, geo.size.width - anchor.maxX))
+                    .offset(x: anchor.midX - geo.size.width / 2,
+                            y: -(geo.size.height - anchor.minY + 10))
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -120,9 +120,11 @@ private struct PortraitVolumePanelContent: View {
                 .foregroundStyle(.secondary)
             verticalVolumeSlider
                 .padding(.top, 2)
-            Image(systemName: "speaker.wave.3.fill")
-                .font(.system(size: 13))
+            PlayerVolumeIcon(volume: displayedVolume, size: 13)
                 .foregroundStyle(.secondary)
+                .frame(width: 44, height: 16)
+                // SF Symbol 的声波让图形视觉重心偏左，补 2pt 与竖向音量条中心对齐。
+                .offset(x: 2)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 12)
