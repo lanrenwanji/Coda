@@ -70,30 +70,42 @@ struct NowPlayingPortraitArtwork: View {
     }
 }
 
-/// 二改 beta23：全屏封面对齐锁屏界面的环境背景效果——使用同一张封面的
-/// 全屏虚化铺底（无中央方形封面、不直接锐利铺满屏幕），与锁屏壁纸观感一致；
-/// 播放信息与控件叠在虚化背景之上。
+/// 二改 beta24：全屏封面严格复刻锁屏封面排版——
+/// 背景为同一封面的整屏虚化氛围层；前景为与锁屏 `ThreeFourArtwork` 相同的
+/// 3:4 aspect-fill 构图（保留完整高度、裁掉左右两侧），满屏宽显示、顶部贴近安全区，
+/// 因此不再出现“整屏全糊”或“方形封面与锁屏不一样”的问题。
 struct NowPlayingFullBleedArtwork: View {
     let image: PlatformImage?
+    var topInset: CGFloat = 0
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            ZStack {
+            let artworkHeight = size.width * 4 / 3
+            ZStack(alignment: .topLeading) {
                 Color.black
                 if let image {
+                    // 锁屏壁纸的氛围虚化底
+                    Image(platformImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: size.width, height: size.height)
+                        .scaleEffect(1.12)
+                        .blur(radius: 24)
+                    Color.black.opacity(0.16)
+                    // 锁屏前景：3:4 裁切后的清晰封面
                     Image(platformImage: image)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: size.width, height: size.height)
-                        .scaleEffect(1.12)
-                        .blur(radius: 10)
-                    Color.black.opacity(0.18)
+                        .frame(width: size.width, height: artworkHeight)
+                        .clipped()
+                        .position(x: size.width / 2, y: topInset + artworkHeight / 2)
                 } else {
                     Image(systemName: "music.note")
                         .font(.system(size: 64, weight: .light))
                         .foregroundStyle(.white.opacity(0.28))
+                        .position(x: size.width / 2, y: size.height / 2)
                 }
             }
             .frame(width: size.width, height: size.height)

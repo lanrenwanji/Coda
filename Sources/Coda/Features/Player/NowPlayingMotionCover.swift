@@ -80,22 +80,31 @@ final class MotionCoverModel: ObservableObject {
     }
 }
 
-/// 二改 beta23：全屏动态封面与锁屏壁纸同款环境背景——同样使用全屏虚化处理。
+/// 二改 beta24：动态全屏封面与锁屏一致——整屏虚化视频作氛围背景，
+/// 前景是清晰的 3:4 aspect-fill 视频，顶部对齐安全区。
 struct NowPlayingMotionCover: View {
     let cover: MotionCover
     let playing: Bool
+    var topInset: CGFloat = 0
     let onReady: () -> Void
 
     var body: some View {
         GeometryReader { geometry in
-            ZStack {
+            let size = geometry.size
+            let artworkHeight = size.width * 4 / 3
+            ZStack(alignment: .topLeading) {
                 cover.base
-                LoopingVideo(url: cover.url, playing: playing, onReady: onReady)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
+                LoopingVideo(url: cover.url, playing: playing, onReady: {})
+                    .frame(width: size.width, height: size.height)
                     .scaleEffect(1.12)
-                    .blur(radius: 10)
+                    .blur(radius: 24)
+                Color.black.opacity(0.16)
+                LoopingVideo(url: cover.url, playing: playing, onReady: onReady)
+                    .frame(width: size.width, height: artworkHeight)
+                    .clipped()
+                    .position(x: size.width / 2, y: topInset + artworkHeight / 2)
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
+            .frame(width: size.width, height: size.height)
             .clipped()
         }
         .ignoresSafeArea()

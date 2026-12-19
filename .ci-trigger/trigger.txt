@@ -1,1 +1,1 @@
-2026-12-20 beta23 lockscreen-blur-backdrop tap-decoration-expand-controls
+2026-12-20 beta24 lockscreen-3x4-sharp-artwork-blur-backdrop

@@ -258,6 +258,7 @@ struct NowPlayingView: View {
                         // Mounted but paused behind the lyrics, so returning to the
                         // artwork shows a frame at once.
                         NowPlayingMotionCover(cover: cover, playing: immersive && player.isPlaying && player.showNowPlaying,
+                                              topInset: safeAreaTop,
                                               onReady: { motionCover.markReady(cover) })
                             .opacity(immersive ? 1 : 0)
                             .animation(.easeInOut(duration: 0.45), value: immersive)
@@ -275,7 +276,7 @@ struct NowPlayingView: View {
                         ZStack {
                             if portraitArtworkFullscreen {
                                 if !showsMotionCover(size: size) {
-                                    NowPlayingFullBleedArtwork(image: artworkImage)
+                                    NowPlayingFullBleedArtwork(image: artworkImage, topInset: safeAreaTop)
                                 }
                             } else {
                                 NowPlayingArtworkCardBackdrop(image: artworkImage,
