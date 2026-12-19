@@ -852,10 +852,10 @@ private struct AppleMusicLyricRow: View, Equatable {
         if isBrowsing || contrast == .increased { return 0.72 }
         if qq {
             let d = abs(distance)
-            if d == 0 { return 0.62 }
+            if d == 0 { return 0.58 }
             if d == 1 { return distance < 0 ? 0.58 : 0.52 }
-            if d == 2 { return 0.44 }
-            return max(0.16, 0.38 - Double(d - 2) * 0.08)
+            if d == 2 { return 0.46 }
+            return max(0.18, 0.40 - Double(d - 2) * 0.075)
         }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
     }
@@ -944,7 +944,8 @@ private struct AppleMusicLyricRow: View, Equatable {
                 // Keep the typesetting constant and animate a transform instead
                 // of changing the font size: wrapping stays stable on line changes.
                 LyricMainText(
-                    line: line, isActive: isActive, size: fontSize, weight: .bold,
+                    line: line, isActive: isActive, size: fontSize,
+                    weight: qq ? (isActive ? .bold : .medium) : .bold,
                     verbatim: settings.verbatimLyrics, inactiveOpacity: 1,
                     aurora: settings.lyricStyle == .aurora,
                     qq: qq, qqLight: qqLight, qqTint: qqTint, qqEndTime: qqEndTime
@@ -968,9 +969,9 @@ private struct AppleMusicLyricRow: View, Equatable {
             // A transparent shadow still costs an offscreen pass per visible row.
             // Karaoke glyphs carry their own glow; blurring the whole row again
             // on every wipe frame drops frames.
-            .shadow(color: qqLight ? .clear : (qq ? Color(red: 1.0, green: 0.62, blue: 0.20).opacity(glows ? 0.18 : 0) : Color.white.opacity(glows ? 0.14 : 0)),
-                    radius: glows ? (qq ? 10 : 12) : 0)
-            .animation(reduceMotion ? nil : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18),
+            .shadow(color: qq || qqLight ? .clear : Color.white.opacity(glows ? 0.14 : 0),
+                    radius: glows && !qq ? 12 : 0)
+            .animation(reduceMotion ? nil : (qq ? .easeInOut(duration: 0.22) : .interpolatingSpring(mass: 1, stiffness: 100, damping: 18)),
                        value: opacity)
             .blur(radius: blur)
             // Drop blur instantly when a transition starts; ease it back afterwards.

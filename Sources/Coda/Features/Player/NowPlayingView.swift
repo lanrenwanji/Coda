@@ -1429,8 +1429,8 @@ private struct QQLyricBackdrop: View {
                     .resizable()
                     .scaledToFill()
                     .scaleEffect(1.35)
-                    .blur(radius: 42)
-                    .saturation(light ? 0.72 : 1.28)
+                    .blur(radius: 38)
+                    .saturation(light ? 0.72 : 1.35)
             } else {
                 LinearGradient(
                     colors: light
@@ -1444,9 +1444,9 @@ private struct QQLyricBackdrop: View {
                     colors: [Color.white.opacity(0.50), Color.white.opacity(0.08), Color.white.opacity(0.40)],
                     startPoint: .top, endPoint: .bottom)
             } else {
-                Color.black.opacity(0.30)
+                Color.black.opacity(0.20)
                 LinearGradient(
-                    colors: [Color.black.opacity(0.34), Color.black.opacity(0.02), Color.black.opacity(0.30)],
+                    colors: [Color.black.opacity(0.34), Color.black.opacity(0.0), Color.black.opacity(0.16)],
                     startPoint: .top, endPoint: .bottom)
             }
         }

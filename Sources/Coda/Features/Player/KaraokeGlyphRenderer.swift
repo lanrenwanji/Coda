@@ -381,17 +381,8 @@ struct KaraokeGlyphRenderer {
     private static func qqGradient(light: Bool, tint: LyricTintRGB?) -> CGGradient? {
         let space = CGColorSpaceCreateDeviceRGB()
         func clamp(_ v: CGFloat) -> CGFloat { min(1, max(0, v)) }
-        // QQ 原版「轻盈」使用专辑强调色（偏暖橙/琥珀）；封面本身过灰过暗时退回暖橙。
-        var r = tint?.r ?? 0.96, g = tint?.g ?? 0.61, b = tint?.b ?? 0.14
-        let rawMax = max(r, max(g, b)), rawMin = min(r, min(g, b))
-        if rawMax - rawMin < 0.18 || rawMax < 0.10 {
-            r = 0.96; g = 0.61; b = 0.14
-        }
-        // 提高饱和度：围绕亮度向外拉开通道差。
-        let luma0 = 0.299 * r + 0.587 * g + 0.114 * b
-        r = clamp(luma0 + (r - luma0) * 1.35)
-        g = clamp(luma0 + (g - luma0) * 1.35)
-        b = clamp(luma0 + (b - luma0) * 1.35)
+        // 参考视频中的 QQ 音乐「轻盈」原版：固定暖橙色（#F59B24），不随封面变色。
+        let r: CGFloat = 0.96, g: CGFloat = 0.61, b: CGFloat = 0.14
         let luma = 0.299 * r + 0.587 * g + 0.114 * b
         // 原版「轻盈」已唱字是均匀的单一强调色（视频里为暖橙），不是流光彩虹渐变。
         let target: CGFloat = light ? 0.46 : 0.66
