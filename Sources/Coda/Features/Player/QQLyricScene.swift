@@ -272,6 +272,7 @@ final class QQLyricScene {
         var rowBallActive = [Bool](repeating: false, count: rows.count)
         var rowBallX = [Float](repeating: 0, count: rows.count)
         var rowPlayedX = [Float](repeating: -1, count: rows.count)
+        var rowMaskX = [Float](repeating: -1, count: rows.count)
 
         for (rowIndex, row) in rows.enumerated() {
             let timing = timings[rowIndex]
@@ -317,12 +318,13 @@ final class QQLyricScene {
                 }
             }
             if allComplete {
-                rowPlayedX[rowIndex] = row.right
+                rowPlayedX[rowIndex] = -1
             } else if hasPartial {
                 rowPlayedX[rowIndex] = max(partialX, completedMaxX)
             } else if hasCompleted {
                 rowPlayedX[rowIndex] = completedMaxX
             }
+            rowMaskX[rowIndex] = allComplete ? row.right : rowPlayedX[rowIndex]
         }
 
         srcAlpha.withUnsafeBufferPointer { alphaBuf in
@@ -334,6 +336,7 @@ final class QQLyricScene {
                     let ballY = row.bottom
                     let radius = max((row.right - row.left) * 0.5, lineHeightF * 1.2)
                     let playedX = rowPlayedX[rowIndex]
+                    let maskX = rowMaskX[rowIndex]
                     let canGlow = glowEnabled && playedX >= 0
                     let glowStart = playedX - 0.82 * glowWidth
                     let glowEnd = playedX + 0.18 * glowWidth
@@ -439,7 +442,7 @@ final class QQLyricScene {
                                     continue
                                 }
 
-                                let mask: Float = (playedX >= 0 && px <= playedX) ? 1 : 0
+                                let mask: Float = (maskX >= 0 && px <= maskX) ? 1 : 0
                                 var r = palette.defaultColor.r + (palette.highlight.r - palette.defaultColor.r) * mask
                                 var g = palette.defaultColor.g + (palette.highlight.g - palette.defaultColor.g) * mask
                                 var b = palette.defaultColor.b + (palette.highlight.b - palette.defaultColor.b) * mask
