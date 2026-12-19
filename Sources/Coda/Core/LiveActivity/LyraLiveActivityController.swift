@@ -3,7 +3,6 @@ import AVKit
 import ActivityKit
 import Combine
 import CoreFoundation
-import CoreLocation
 import Foundation
 import UIKit
 
@@ -32,8 +31,6 @@ public final class LyraLiveActivityController {
     private var pendingUpdate: (Activity<LyraActivityAttributes>, ActivityContent<LyraActivityAttributes.ContentState>)?
     private var cancellables: Set<AnyCancellable> = []
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-
-    private let keeper = LyraBackgroundKeeper()
 
     private init() {}
 
@@ -192,7 +189,6 @@ public final class LyraLiveActivityController {
     private func tick() {
         guard SettingsManager.shared.liveActivityEnabled else {
             endActivityIfNeeded()
-            keeper.stop()
             return
         }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
@@ -200,7 +196,16 @@ public final class LyraLiveActivityController {
             return
         }
         if activity == nil {
-            activity = Activity<LyraActivityAttributes>.activities.first
+            // 沿用已有活动；若之前异常残留了多条，只保留一条，其余清掉。
+            let existing = Activity<LyraActivityAttributes>.activities
+            if let first = existing.first {
+                activity = first
+                if existing.count > 1 {
+                    for extra in existing.dropFirst() {
+                        Task { await extra.end(nil, dismissalPolicy: .immediate) }
+                    }
+                }
+            }
         }
 
         let player = PlayerService.shared
@@ -208,16 +213,13 @@ public final class LyraLiveActivityController {
             idleTicks += 1
             if idleTicks >= 6 {
                 endActivityIfNeeded()
-                keeper.stop()
             }
             return
         }
         idleTicks = 0
-        keeper.start()
-
-        if let current = activity, current.attributes.trackID != track.id {
-            endActivityIfNeeded()
-        }
+        // 二改：切歌不再结束并重建实时活动。后台调用 Activity.request 会被系统
+        // 拒绝或直接关掉活动，表现为后台点「下一首」实时活动消失。现在始终复用
+        // 同一个活动，只更新 ContentState（歌名/封面/歌词/声纹）。
 
         prepareArtwork(for: track)
 
@@ -234,7 +236,8 @@ public final class LyraLiveActivityController {
         if let activity {
             enqueueUpdate(content, to: activity)
         } else {
-            let attributes = LyraActivityAttributes(trackID: track.id, trackKey: "\(track.id)")
+            // 固定属性：一条实时活动贯穿整个播放会话，切歌只更新内容。
+            let attributes = LyraActivityAttributes(trackID: 0, trackKey: "lyra")
             do {
                 let requested = try Activity.request(attributes: attributes, content: content, pushType: nil)
                 activity = requested
@@ -402,57 +405,6 @@ public final class LyraLiveActivityController {
                 width: from.width * scale,
                 height: from.height * scale
             ))
-        }
-    }
-}
-
-/// 播放期间用低精度定位会话保活：iOS 会限制「仅在后台播放音频」的进程更新
-/// Live Activity，开启粗略定位会话后进程拥有正常后台执行权限，歌词/封面/声纹
-/// 才能持续刷新。位置数据直接丢弃，不保存不上传。
-final class LyraBackgroundKeeper: NSObject, CLLocationManagerDelegate {
-    private let manager = CLLocationManager()
-    private var wantsRunning = false
-
-    override init() {
-        super.init()
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyThreeKilometers
-        manager.distanceFilter = 1000
-        manager.pausesLocationUpdatesAutomatically = false
-        manager.activityType = .otherNavigation
-    }
-
-    func start() {
-        wantsRunning = true
-        switch manager.authorizationStatus {
-        case .notDetermined:
-            manager.requestWhenInUseAuthorization()
-        case .denied, .restricted:
-            break
-        default:
-            activate()
-        }
-    }
-
-    func stop() {
-        wantsRunning = false
-        manager.stopUpdatingLocation()
-        manager.allowsBackgroundLocationUpdates = false
-    }
-
-    private func activate() {
-        guard wantsRunning else { return }
-        manager.allowsBackgroundLocationUpdates = true
-        manager.startUpdatingLocation()
-    }
-
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        guard wantsRunning else { return }
-        switch manager.authorizationStatus {
-        case .authorizedWhenInUse, .authorizedAlways:
-            activate()
-        default:
-            break
         }
     }
 }

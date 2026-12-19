@@ -232,7 +232,7 @@ private struct GeneralSettingsPage: View {
             } header: {
                 Text("实时活动")
             } footer: {
-                Text("锁屏全屏封面由系统 Now Playing 呈现（iOS 26）：点锁屏上的大封面即可全屏展开；开启「动态封面」并匹配到动态封面时，全屏封面会随播放动态变化。后台刷新需要在系统设置中允许定位权限。")
+                Text("锁屏全屏封面由系统 Now Playing 呈现（iOS 26）：点锁屏上的大封面即可全屏展开；开启「动态封面」并匹配到动态封面时，全屏封面会随播放动态变化。后台刷新由系统音频后台播放支持，不再申请定位权限。")
             }
             Section {
                 toggle("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
