@@ -18,4 +18,13 @@ public enum LyraLiveHost {
         }
         #endif
     }
+
+    /// 退出 App 时同步收起全部实时活动（对应插件 CodaExit.swift）。
+    @MainActor public static func terminateLiveActivity() {
+        #if os(iOS)
+        if #available(iOS 16.2, *) {
+            LyraLiveActivityController.shared.terminate()
+        }
+        #endif
+    }
 }

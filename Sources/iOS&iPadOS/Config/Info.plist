@@ -20,7 +20,15 @@
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>
+        <string>location</string>
     </array>
+    <!-- 二改：实时活动后台保活（移植 coda-plugins CodaBackgroundKeeper，位置数据不保存不上传） -->
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>用于在锁屏播放时保持实时活动歌词、封面与进度同步，位置信息不会保存或上传。</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>用于在锁屏/息屏播放时持续更新实时活动歌词、封面与进度；位置信息不会保存或上传。</string>
+    <key>NSLocationAlwaysUsageDescription</key>
+    <string>用于在锁屏/息屏播放时持续更新实时活动歌词、封面与进度；位置信息不会保存或上传。</string>
     <!-- 二改：锁屏 / 灵动岛实时活动 -->
     <key>NSSupportsLiveActivities</key>
     <true/>

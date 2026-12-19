@@ -269,6 +269,8 @@ final class SettingsManager: ObservableObject {
         static let lyraLyricStyle = "settings.lyraLyricStyle"
         static let lyraQQDefault = "settings.lyraQQDefault"
         static let liveActivityEnabled = "settings.liveActivityEnabled"
+        static let liveActivityLockScreenEnabled = "settings.liveActivityLockScreenEnabled"
+        static let liveActivityDynamicIslandEnabled = "settings.liveActivityDynamicIslandEnabled"
         static let lockScreenLyricsEnabled = "settings.lockScreenLyricsEnabled"
         static let automix = "settings.automixEnabled"
         /// Removed with the old macOS AutoMix stack, deleted at launch.
@@ -495,12 +497,38 @@ final class SettingsManager: ObservableObject {
 
     /// 锁屏 / 灵动岛实时活动总开关。
     @Published var liveActivityEnabled: Bool {
-        didSet { RunLog.setting("实时活动", oldValue, liveActivityEnabled); UserDefaults.standard.set(liveActivityEnabled, forKey: Keys.liveActivityEnabled) }
+        didSet {
+            RunLog.setting("实时活动", oldValue, liveActivityEnabled)
+            UserDefaults.standard.set(liveActivityEnabled, forKey: Keys.liveActivityEnabled)
+            NotificationCenter.default.post(name: Notification.Name("LyraLiveActivityConfigChanged"), object: nil)
+        }
+    }
+
+    /// 二改：与 coda-plugins 宿主一致，锁屏显示与灵动岛显示分别可配；
+    /// ActivityKit 无法只保留其中一个显示面，任意一项关闭时整个实时活动收起。
+    @Published var liveActivityLockScreenEnabled: Bool {
+        didSet {
+            RunLog.setting("实时活动锁屏显示", oldValue, liveActivityLockScreenEnabled)
+            UserDefaults.standard.set(liveActivityLockScreenEnabled, forKey: Keys.liveActivityLockScreenEnabled)
+            NotificationCenter.default.post(name: Notification.Name("LyraLiveActivityConfigChanged"), object: nil)
+        }
+    }
+
+    @Published var liveActivityDynamicIslandEnabled: Bool {
+        didSet {
+            RunLog.setting("实时活动灵动岛显示", oldValue, liveActivityDynamicIslandEnabled)
+            UserDefaults.standard.set(liveActivityDynamicIslandEnabled, forKey: Keys.liveActivityDynamicIslandEnabled)
+            NotificationCenter.default.post(name: Notification.Name("LyraLiveActivityConfigChanged"), object: nil)
+        }
     }
 
     /// 实时活动锁屏卡片里显示滚动歌词。
     @Published var lockScreenLyricsEnabled: Bool {
-        didSet { RunLog.setting("锁屏歌词", oldValue, lockScreenLyricsEnabled); UserDefaults.standard.set(lockScreenLyricsEnabled, forKey: Keys.lockScreenLyricsEnabled) }
+        didSet {
+            RunLog.setting("锁屏歌词", oldValue, lockScreenLyricsEnabled)
+            UserDefaults.standard.set(lockScreenLyricsEnabled, forKey: Keys.lockScreenLyricsEnabled)
+            NotificationCenter.default.post(name: Notification.Name("LyraLiveActivityConfigChanged"), object: nil)
+        }
     }
 
     /// The AutoMix master switch (MeloX AutoMix, both platforms). Opt-in:
@@ -626,6 +654,8 @@ final class SettingsManager: ObservableObject {
             defaults.set(true, forKey: Keys.lyraQQDefault)
         }
         liveActivityEnabled = defaults.object(forKey: Keys.liveActivityEnabled) as? Bool ?? true
+        liveActivityLockScreenEnabled = defaults.object(forKey: Keys.liveActivityLockScreenEnabled) as? Bool ?? true
+        liveActivityDynamicIslandEnabled = defaults.object(forKey: Keys.liveActivityDynamicIslandEnabled) as? Bool ?? true
         lockScreenLyricsEnabled = defaults.object(forKey: Keys.lockScreenLyricsEnabled) as? Bool ?? true
         automixEnabled = defaults.object(forKey: Keys.automix) as? Bool ?? false
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))

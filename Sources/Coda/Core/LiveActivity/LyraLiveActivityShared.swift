@@ -102,6 +102,43 @@ public struct LyraActivityAttributes: ActivityAttributes {
     }
 }
 
+/// 二改：完整移植 coda-plugins/CodaLiveControlIntents.swift 的 MediaRemote 控制路径。
+/// 实时活动卡片的上一首/下一首/播放暂停直接发 MediaRemote 媒体命令，由系统交给当前
+/// Now Playing App（Lyra）执行，即使宿主进程被挂起也能由系统唤醒；失败时才退回 Darwin 通知。
+private typealias LyraMRSendCommandFn = @convention(c) (Int32, CFDictionary?) -> UInt8
+private typealias LyraMRSetCanBeNowPlayingFn = @convention(c) (UInt8) -> Void
+
+private enum LyraMediaRemote {
+    private static let handle: UnsafeMutableRawPointer? = {
+        let candidates = [
+            "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote",
+            "/usr/lib/libMediaRemote.dylib",
+        ]
+        for path in candidates {
+            if let h = dlopen(path, RTLD_NOW) { return h }
+        }
+        return nil
+    }()
+
+    private static let sendCommand: LyraMRSendCommandFn? = {
+        guard let handle, let sym = dlsym(handle, "MRMediaRemoteSendCommand") else { return nil }
+        return unsafeBitCast(sym, to: LyraMRSendCommandFn.self)
+    }()
+
+    private static let setCanBeNowPlaying: LyraMRSetCanBeNowPlayingFn? = {
+        guard let handle, let sym = dlsym(handle, "MRMediaRemoteSetCanBeNowPlayingApplication") else { return nil }
+        return unsafeBitCast(sym, to: LyraMRSetCanBeNowPlayingFn.self)
+    }()
+
+    /// 0=播放 1=暂停 2=播放/暂停 4=下一首 5=上一首。
+    @discardableResult
+    static func perform(_ command: Int32) -> Bool {
+        setCanBeNowPlaying?(1)
+        guard let sendCommand else { return false }
+        return sendCommand(command, nil) != 0
+    }
+}
+
 @available(iOS 17.0, *)
 public struct LyraLiveToggleIntent: LiveActivityIntent {
     public static let title: LocalizedStringResource = "播放暂停"
@@ -110,7 +147,9 @@ public struct LyraLiveToggleIntent: LiveActivityIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult {
-        LyraLiveNotify.post(LyraLiveNotify.toggle)
+        if !LyraMediaRemote.perform(2) {
+            LyraLiveNotify.post(LyraLiveNotify.toggle)
+        }
         return .result()
     }
 }
@@ -123,7 +162,9 @@ public struct LyraLiveNextIntent: LiveActivityIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult {
-        LyraLiveNotify.post(LyraLiveNotify.next)
+        if !LyraMediaRemote.perform(4) {
+            LyraLiveNotify.post(LyraLiveNotify.next)
+        }
         return .result()
     }
 }
@@ -136,7 +177,9 @@ public struct LyraLivePreviousIntent: LiveActivityIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult {
-        LyraLiveNotify.post(LyraLiveNotify.previous)
+        if !LyraMediaRemote.perform(5) {
+            LyraLiveNotify.post(LyraLiveNotify.previous)
+        }
         return .result()
     }
 }

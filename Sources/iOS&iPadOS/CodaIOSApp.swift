@@ -27,6 +27,10 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         OfflineDownloadEvents.handleBackgroundSession(identifier: identifier, completion: completionHandler)
     }
 
+    func applicationWillTerminate(_ application: UIApplication) {
+        LyraLiveHost.terminateLiveActivity()
+    }
+
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         ShakeOrientationController.supportedOrientations

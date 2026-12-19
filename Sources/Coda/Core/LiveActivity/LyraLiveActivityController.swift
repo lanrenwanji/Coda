@@ -6,10 +6,17 @@ import CoreFoundation
 import Foundation
 import UIKit
 
-/// 原生实现的锁屏 / 灵动岛实时活动。
+/// 原生实现的锁屏 / 灵动岛实时活动宿主。
 ///
-/// 数据直接读 Lyra 内的 PlayerService / AccountStore / AudioSpectrum，不依赖
-/// dylib 注入；锁屏按钮通过 Darwin 通知回传给主 App 进程执行。
+/// 二改：完整对齐 lanrenwanji/coda-plugins 的 `CodaLiveActivity.dylib` 宿主逻辑
+/// （v99 / CodaVer LiveActivity 1.19）：
+/// - `LyraLiveBackgroundKeeper` 粗略定位后台保活，避免 liveactivitiesd 禁止后台音频进程更新活动；
+/// - didFinishLaunching / didBecomeActive / 配置变更 / willTerminate 生命周期；
+/// - 锁屏显示、灵动岛显示、锁屏歌词独立配置，任意一项关闭即收起整个实时活动；
+/// - 0.2 秒轮询 + critical 0.15s / 非 critical 0.35s 节流 + 串行更新队列 + 3900 字节体积保护；
+/// - 声纹 0.3~0.75 秒节流、wavePhase 0..63 递增；
+/// - NowPlayingManager 最新封面直取（等价 CodaArtworkCapture）+ 128..48 / 0.5..0.12 / ≤2600 字节压缩；
+/// - 五行歌词稳定窗口与 30 拍无歌自动结束、退出时同步清理全部残留活动。
 @available(iOS 16.2, *)
 @MainActor
 public final class LyraLiveActivityController {
@@ -18,42 +25,135 @@ public final class LyraLiveActivityController {
     private var activity: Activity<LyraActivityAttributes>?
     private var timer: Timer?
     private var started = false
-    private var idleTicks = 0
-    private var lastPush: Date = .distantPast
-    private var lastStateKey: String = ""
+    private var lifecycleRegistered = false
+    private var cancellables: Set<AnyCancellable> = []
+    private let backgroundKeeper = LyraLiveBackgroundKeeper()
 
+    // MARK: 宿主状态（与 CodaLiveActivity.swift 对应）
+    private var emptyTicks = 0
+    private var lastTrackKey = ""
+    private var lastPushedTitle = ""
+    private var lastPushedSubtitle = ""
+    private var lastPushedPlaying = false
+    private var lastPushedArtworkBase64: String?
+    private var lastPushedLoved = false
+    private var lastPushedDuration: Double = -1
+    private var lastPushedElapsed: Double = 0
+    private var lastPushedTimestamp = Date()
+    private var lastPushedShowLock: Bool?
+    private var lastPushedShowIsland: Bool?
+    private var lastPushedShowLockLyrics: Bool?
+    private var lastPushedLyricKey = ""
+    private var lastPushedLyricIndex: Int?
+
+    private var waveLevels: [Double]?
+    private var wavePhase = 0
+    private var lastWavePush = Date.distantPast
+
+    private var pendingState: LyraActivityAttributes.ContentState?
+    private var pendingCritical = false
+    private var isUpdating = false
+    private var lastUpdateStart = Date.distantPast
+
+    // MARK: 封面
     private var artworkTrackID: Int?
     private var artworkBase64: String?
     private var artworkCache: [Int: String] = [:]
     private var artworkLoadingTrackID: Int?
+    private var artworkTriedCapturedTrackID: Int?
     private var artworkRetryAt: Date = .distantPast
     private var artworkFailures = 0
-    private var isUpdating = false
-    private var pendingUpdate: (Activity<LyraActivityAttributes>, ActivityContent<LyraActivityAttributes.ContentState>)?
-    private var cancellables: Set<AnyCancellable> = []
-    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-    /// 二改：移植插件 v85/v86/v88 的五行歌词稳定窗口，活动行离开窗口中间槽位才整体平移。
+
+    /// 二改：移植插件 v85/v86/v88/v90 的五行歌词稳定窗口。
     private var lyricWindowStart = -1
     private var lyricWindowTrackID: Int?
 
     private init() {}
 
+    // MARK: 配置
+
+    private var configEnabled: Bool {
+        let settings = SettingsManager.shared
+        return settings.liveActivityEnabled
+            && settings.liveActivityLockScreenEnabled
+            && settings.liveActivityDynamicIslandEnabled
+    }
+
+    private var lockScreenEnabled: Bool { SettingsManager.shared.liveActivityLockScreenEnabled }
+    private var dynamicIslandEnabled: Bool { SettingsManager.shared.liveActivityDynamicIslandEnabled }
+    private var lockScreenLyricsEnabled: Bool { SettingsManager.shared.lockScreenLyricsEnabled }
+
+    // MARK: 生命周期
+
+    /// 主 App 启动入口（LyraLiveHost.startLiveActivity）。
     public func start() {
-        guard !started else { return }
-        started = true
+        registerLifecycleIfNeeded()
+        startIfNeeded()
+    }
+
+    private func registerLifecycleIfNeeded() {
+        guard !lifecycleRegistered else { return }
+        lifecycleRegistered = true
         registerDarwinObservers()
-        // 二改：移植插件节拍，0.2 秒检测歌词行变化；状态本身仍按内容变化/节流更新。
-        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
+
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didFinishLaunchingNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.startIfNeeded() }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-        observePlayer()
-        RunLog.info(.playback, "Lyra 实时活动控制器已启动")
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.startIfNeeded() }
+        }
+        center.addObserver(forName: Notification.Name("LyraLiveActivityConfigChanged"), object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshConfig() }
+        }
+        center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.terminate() }
+        }
+    }
+
+    /// 配置变更即时生效：开启则启动，关闭则收起全部活动。
+    public func refreshConfig() {
+        if configEnabled {
+            startIfNeeded()
+        } else {
+            end()
+        }
+    }
+
+    public func startIfNeeded() {
+        registerLifecycleIfNeeded()
+        guard configEnabled, ActivityAuthorizationInfo().areActivitiesEnabled else {
+            end()
+            return
+        }
+        if !started {
+            started = true
+            timer?.invalidate()
+            let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.tick() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+            if cancellables.isEmpty {
+                observePlayer()
+            }
+            RunLog.info(.playback, "Lyra 实时活动宿主已启动")
+        }
+        if activity == nil {
+            // 沿用已有活动；若之前异常残留了多条，只保留一条，其余清掉。
+            let existing = Activity<LyraActivityAttributes>.activities
+            if let first = existing.first {
+                activity = first
+                backgroundKeeper.start()
+                for extra in existing.dropFirst() {
+                    Task { await extra.end(nil, dismissalPolicy: .immediate) }
+                }
+            }
+        }
         tick()
     }
 
-    /// 切歌/暂停时立刻刷新实时活动，不依赖 0.5 秒轮询；后台切歌也能马上补拉封面。
+    /// 切歌/暂停/歌词变化时立刻刷新实时活动，不依赖 0.2 秒轮询。
     private func observePlayer() {
         let player = PlayerService.shared
         player.$currentTrack
@@ -64,7 +164,6 @@ public final class LyraLiveActivityController {
                 Task { @MainActor in
                     self?.forceNextUpdate()
                     self?.tick()
-                    self?.scheduleFollowUpTicks()
                 }
             }
             .store(in: &cancellables)
@@ -78,7 +177,6 @@ public final class LyraLiveActivityController {
                 }
             }
             .store(in: &cancellables)
-        // 歌词加载完成或切到下一句时立刻刷新锁屏歌词卡片。
         player.$lyrics
             .removeDuplicates()
             .dropFirst()
@@ -101,41 +199,34 @@ public final class LyraLiveActivityController {
             .store(in: &cancellables)
     }
 
-    /// 后台切歌后封面下载/系统刷新可能晚 1~3 秒才完成，额外补几次刷新；
-    /// 同时向系统申请一小段后台执行时间，避免 App 刚被唤醒就被挂起。
-    private func scheduleFollowUpTicks() {
-        extendBackgroundExecutionIfNeeded()
-        for delay in [0.4, 1.2, 2.8] as [Double] {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                guard let self else { return }
-                self.forceNextUpdate()
-                self.tick()
+    public func terminate() {
+        let current = activity
+        let leftovers = Activity<LyraActivityAttributes>.activities
+        backgroundKeeper.stop()
+        started = false
+        timer?.invalidate()
+        timer = nil
+        activity = nil
+        pendingState = nil
+        pendingCritical = false
+        guard current != nil || !leftovers.isEmpty else { return }
+        var endedIDs = Set<String>()
+        if let current {
+            endedIDs.insert(current.id)
+            Task.detached {
+                await current.end(nil, dismissalPolicy: .immediate)
             }
         }
+        for leftover in leftovers where !endedIDs.contains(leftover.id) {
+            Task.detached {
+                await leftover.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+        // 进程即将退出，短暂驱动主 RunLoop 等 ActivityKit 完成 end（对应插件 CodaExit.swift）。
+        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
     }
 
-    private func extendBackgroundExecutionIfNeeded() {
-        guard UIApplication.shared.applicationState != .active else { return }
-        guard backgroundTask == .invalid else { return }
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "LyraLiveActivity") { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                if self.backgroundTask != .invalid {
-                    UIApplication.shared.endBackgroundTask(self.backgroundTask)
-                    self.backgroundTask = .invalid
-                }
-            }
-        }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard let self else { return }
-            if self.backgroundTask != .invalid {
-                UIApplication.shared.endBackgroundTask(self.backgroundTask)
-                self.backgroundTask = .invalid
-            }
-        }
-    }
+    // MARK: - Deep link / Darwin notifications
 
     public func handleOpenURL(_ url: URL) {
         guard let scheme = url.scheme?.lowercased(),
@@ -149,8 +240,6 @@ public final class LyraLiveActivityController {
             break
         }
     }
-
-    // MARK: - Darwin notifications
 
     private func registerDarwinObservers() {
         let center = CFNotificationCenterGetDarwinNotifyCenter()
@@ -197,7 +286,6 @@ public final class LyraLiveActivityController {
         }
         forceNextUpdate()
         tick()
-        scheduleFollowUpTicks()
     }
 
     private func toggleLike() {
@@ -213,148 +301,305 @@ public final class LyraLiveActivityController {
     // MARK: - Activity updates
 
     private func forceNextUpdate() {
-        lastPush = .distantPast
-        lastStateKey = ""
+        lastUpdateStart = .distantPast
     }
 
     private func tick() {
-        guard SettingsManager.shared.liveActivityEnabled else {
-            endActivityIfNeeded()
+        guard configEnabled, ActivityAuthorizationInfo().areActivitiesEnabled else {
+            end()
             return
         }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            endActivityIfNeeded()
-            return
-        }
-        if activity == nil {
-            // 沿用已有活动；若之前异常残留了多条，只保留一条，其余清掉。
-            let existing = Activity<LyraActivityAttributes>.activities
-            if let first = existing.first {
-                activity = first
-                if existing.count > 1 {
-                    for extra in existing.dropFirst() {
-                        Task { await extra.end(nil, dismissalPolicy: .immediate) }
-                    }
-                }
-            }
-        }
-
         let player = PlayerService.shared
         guard let track = player.currentTrack else {
-            idleTicks += 1
-            if idleTicks >= 15 {
-                endActivityIfNeeded()
+            emptyTicks += 1
+            if emptyTicks >= 30 {
+                end()
             }
             return
         }
-        idleTicks = 0
-        // 二改：切歌不再结束并重建实时活动。后台调用 Activity.request 会被系统
-        // 拒绝或直接关掉活动，表现为后台点「下一首」实时活动消失。现在始终复用
-        // 同一个活动，只更新 ContentState（歌名/封面/歌词/声纹）。
+        emptyTicks = 0
+
+        let now = Date()
+        let elapsed = max(0, player.progress)
+        let duration = max(player.duration, track.duration)
+        let playing = player.isPlaying
+        let loved = AccountStore.shared.isLiked(track.id)
+        let showLock = lockScreenEnabled
+        let showIsland = dynamicIslandEnabled
+        let showLyrics = lockScreenLyricsEnabled
+        let subtitle = track.artistNames.isEmpty ? "Lyra" : track.artistNames
+
+        let trackKey = "\(track.id)|\(track.name)|\(subtitle)|\(Int(duration.rounded()))"
+        let trackChanged = trackKey != lastTrackKey
+        if trackChanged {
+            lastTrackKey = trackKey
+            artworkBase64 = artworkCache[track.id]
+            artworkLoadingTrackID = nil
+            artworkTriedCapturedTrackID = nil
+            lyricWindowTrackID = track.id
+            lyricWindowStart = -1
+            waveLevels = nil
+            lastPushedLyricKey = ""
+            lastPushedLyricIndex = nil
+        }
 
         prepareArtwork(for: track)
 
-        let now = Date()
-        let state = makeState(player: player, track: track, now: now)
-        let lyricJoined = state.lyricTexts.joined(separator: "|")
-        let stateKey = "\(track.id)|\(state.title)|\(state.subtitle)|\(state.isPlaying)|\(state.isLoved)|\(state.lyricBase)|\(state.lyricIndex ?? -1)|\(lyricJoined)|\(state.artworkBase64?.count ?? 0)"
-        let meaningfulChange = stateKey != lastStateKey
-        // 前台每秒刷新一次声纹；锁屏/后台仅在歌曲、播放状态或歌词行变化时立即刷新，
-        // 不持续高频占用 ActivityKit 预算。
-        let foreground = UIApplication.shared.applicationState == .active
-        let interval: TimeInterval = foreground ? 1.0 : 2.0
-        guard meaningfulChange || now.timeIntervalSince(lastPush) >= interval else { return }
-        lastPush = now
-        lastStateKey = stateKey
-        let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(20))
-
-        if let activity {
-            enqueueUpdate(content, to: activity)
+        let snapshot: (texts: [String], times: [Double], base: Int, active: Int)
+        if showLyrics {
+            snapshot = lyricSnapshot(player: player, trackID: track.id, at: elapsed)
         } else {
-            // 固定属性：一条实时活动贯穿整个播放会话，切歌只更新内容。
-            let attributes = LyraActivityAttributes(trackID: 0, trackKey: "lyra")
-            do {
-                let requested = try Activity.request(attributes: attributes, content: content, pushType: nil)
-                activity = requested
-                RunLog.info(.playback, "已开启实时活动: \(track.name)")
-            } catch {
-                RunLog.info(.playback, "开启实时活动失败: \(error.localizedDescription)")
-            }
+            snapshot = ([], [], 0, 0)
         }
-    }
+        let lyricKey: String = {
+            guard showLyrics, !snapshot.texts.isEmpty else { return "" }
+            let times = snapshot.times.map { String(format: "%.2f", $0) }.joined(separator: ",")
+            return times + "|" + snapshot.texts.joined(separator: "\u{1F}")
+        }()
+        let lyricIndex: Int? = showLyrics && !snapshot.texts.isEmpty ? snapshot.active : nil
 
-    /// 串行发送更新：活动更新在后台被系统节流时，只保留最新一份，避免旧状态
-    /// 覆盖新封面或排队堆积。
-    private func enqueueUpdate(
-        _ content: ActivityContent<LyraActivityAttributes.ContentState>,
-        to activity: Activity<LyraActivityAttributes>
-    ) {
-        if isUpdating {
-            pendingUpdate = (activity, content)
+        // 声纹：与插件一致，0.3 秒起，变化超过 0.025 或距上次 >=0.75 秒才推一次。
+        var spectrum: [Double] = []
+        if playing {
+            let audio = AudioSpectrum.shared
+            spectrum = (0..<AudioSpectrum.bandCount).map { Double(audio.level(at: $0)) }
+            spectrum.append(Double(audio.backgroundLevel(at: 0)))
+        }
+        let waveInterval = now.timeIntervalSince(lastWavePush)
+        let waveMoved: Bool = {
+            guard spectrum.count == 5, let old = waveLevels, old.count == 5 else { return true }
+            for index in 0..<5 where abs(old[index] - spectrum[index]) > 0.025 {
+                return true
+            }
+            return false
+        }()
+        let waveDue = playing && !spectrum.isEmpty && waveInterval >= 0.3 && (waveMoved || waveInterval >= 0.75)
+        if waveDue {
+            waveLevels = spectrum
+            wavePhase = (wavePhase + 1) % 64
+            lastWavePush = now
+        }
+
+        if activity == nil {
+            let state = makeState(
+                track: track, subtitle: subtitle, playing: playing, duration: duration,
+                elapsed: elapsed, loved: loved, now: now, showLock: showLock,
+                showIsland: showIsland, showLyrics: showLyrics, snapshot: snapshot,
+                lyricIndex: lyricIndex
+            )
+            requestActivity(
+                state: state, title: track.name, subtitle: subtitle, playing: playing,
+                duration: duration, elapsed: elapsed, loved: loved, showLock: showLock,
+                showIsland: showIsland, showLyrics: showLyrics, lyricKey: lyricKey,
+                lyricIndex: lyricIndex, now: now
+            )
             return
         }
-        isUpdating = true
-        Task { @MainActor [weak self] in
-            await activity.update(content)
-            guard let self else { return }
-            self.isUpdating = false
-            if let pending = self.pendingUpdate {
-                self.pendingUpdate = nil
-                self.enqueueUpdate(pending.1, to: pending.0)
-            }
+
+        let expectedElapsed: Double = {
+            let advance = lastPushedPlaying ? max(0, now.timeIntervalSince(lastPushedTimestamp)) : 0
+            return lastPushedElapsed + advance
+        }()
+        let seeked = abs(elapsed - expectedElapsed) > 2.5 && duration > 0.5
+        let artChanged = artworkBase64 != lastPushedArtworkBase64
+        let loveChanged = loved != lastPushedLoved
+        let durationChanged = abs(duration - lastPushedDuration) > 0.5
+        let subtitleChanged = subtitle != lastPushedSubtitle
+        let titleChanged = track.name != lastPushedTitle
+        let surfaceChanged = showLock != lastPushedShowLock
+            || showIsland != lastPushedShowIsland
+            || showLyrics != lastPushedShowLockLyrics
+        let lyricLineChanged = lyricIndex != lastPushedLyricIndex
+        let lyricBlockChanged = lyricKey != lastPushedLyricKey
+        let critical = trackChanged || playing != lastPushedPlaying || artChanged
+            || loveChanged || durationChanged || seeked || surfaceChanged
+
+        guard lyricBlockChanged || lyricLineChanged || titleChanged || subtitleChanged || critical || waveDue else {
+            return
+        }
+
+        var state = makeState(
+            track: track, subtitle: subtitle, playing: playing, duration: duration,
+            elapsed: elapsed, loved: loved, now: now, showLock: showLock,
+            showIsland: showIsland, showLyrics: showLyrics, snapshot: snapshot,
+            lyricIndex: lyricIndex
+        )
+        // 插件 v96：ActivityKit state 体积过大时清空封面，优先保证歌词/进度可更新。
+        if let encoded = try? JSONEncoder().encode(state), encoded.count > 3_900 {
+            state.artworkBase64 = nil
+        }
+        markPushed(
+            title: track.name, subtitle: subtitle, playing: playing, duration: duration,
+            elapsed: elapsed, loved: loved, showLock: showLock, showIsland: showIsland,
+            showLyrics: showLyrics, lyricKey: lyricKey, lyricIndex: lyricIndex,
+            artwork: artworkBase64, now: now
+        )
+        enqueueUpdate(state, critical: critical || lyricLineChanged)
+    }
+
+    private func requestActivity(
+        state: LyraActivityAttributes.ContentState,
+        title: String, subtitle: String, playing: Bool, duration: Double, elapsed: Double,
+        loved: Bool, showLock: Bool, showIsland: Bool, showLyrics: Bool,
+        lyricKey: String, lyricIndex: Int?, now: Date
+    ) {
+        // 固定属性：一条实时活动贯穿整个播放会话，切歌只更新内容。
+        let attributes = LyraActivityAttributes(trackID: 0, trackKey: "lyra")
+        let content = ActivityContent(state: state, staleDate: nil)
+        do {
+            let requested = try Activity.request(attributes: attributes, content: content, pushType: nil)
+            activity = requested
+            markPushed(
+                title: title, subtitle: subtitle, playing: playing, duration: duration,
+                elapsed: elapsed, loved: loved, showLock: showLock, showIsland: showIsland,
+                showLyrics: showLyrics, lyricKey: lyricKey, lyricIndex: lyricIndex,
+                artwork: state.artworkBase64, now: now
+            )
+            lastWavePush = now
+            waveLevels = nil
+            backgroundKeeper.start()
+            RunLog.info(.playback, "已开启实时活动: \(title)")
+        } catch {
+            activity = nil
+            RunLog.info(.playback, "开启实时活动失败: \(error.localizedDescription)")
         }
     }
 
-    private func endActivityIfNeeded() {
-        guard let current = activity else { return }
-        pendingUpdate = nil
-        activity = nil
-        lastPush = .distantPast
-        Task { await current.end(nil, dismissalPolicy: .immediate) }
+    private func markPushed(
+        title: String, subtitle: String, playing: Bool, duration: Double, elapsed: Double,
+        loved: Bool, showLock: Bool, showIsland: Bool, showLyrics: Bool,
+        lyricKey: String, lyricIndex: Int?, artwork: String?, now: Date
+    ) {
+        lastPushedTitle = title
+        lastPushedSubtitle = subtitle
+        lastPushedPlaying = playing
+        lastPushedDuration = duration
+        lastPushedElapsed = elapsed
+        lastPushedTimestamp = now
+        lastPushedLoved = loved
+        lastPushedShowLock = showLock
+        lastPushedShowIsland = showIsland
+        lastPushedShowLockLyrics = showLyrics
+        lastPushedLyricKey = lyricKey
+        lastPushedLyricIndex = lyricIndex
+        lastPushedArtworkBase64 = artwork
+    }
+
+    /// 串行更新队列：与插件一致，critical 最小间隔 0.15s，非 critical 0.35s，
+    /// 等待期间只保留最新一份 state，避免旧状态覆盖新封面或排队堆积。
+    private func enqueueUpdate(_ state: LyraActivityAttributes.ContentState, critical: Bool) {
+        guard activity != nil else { return }
+        pendingState = state
+        if critical { pendingCritical = true }
+        guard !isUpdating else { return }
+        isUpdating = true
+        Task { @MainActor [weak self] in
+            while let next = self?.pendingState {
+                guard let self, let activity = self.activity else { break }
+                let minGap: TimeInterval = self.pendingCritical ? 0.15 : 0.35
+                let since = Date().timeIntervalSince(self.lastUpdateStart)
+                if since < minGap {
+                    try? await Task.sleep(nanoseconds: UInt64((minGap - since) * 1_000_000_000))
+                    continue
+                }
+                self.pendingState = nil
+                self.pendingCritical = false
+                self.lastUpdateStart = Date()
+                await activity.update(ActivityContent(state: next, staleDate: nil))
+            }
+            self?.isUpdating = false
+        }
+    }
+
+    /// 与插件 end() 一致：停止保活、停表、清空全部状态，并结束当前与所有残留活动（300ms 后补清一次）。
+    private func end() {
+        backgroundKeeper.stop()
+        started = false
+        timer?.invalidate()
+        timer = nil
+        guard activity != nil || !Activity<LyraActivityAttributes>.activities.isEmpty else { return }
+
+        lastTrackKey = ""
+        lastPushedTitle = ""
+        lastPushedSubtitle = ""
+        lastPushedPlaying = false
+        lastPushedArtworkBase64 = nil
+        lastPushedLoved = false
+        lastPushedDuration = -1
+        lastPushedElapsed = 0
+        lastPushedTimestamp = Date()
+        lastPushedShowLock = nil
+        lastPushedShowIsland = nil
+        lastPushedShowLockLyrics = nil
+        lastPushedLyricKey = ""
+        lastPushedLyricIndex = nil
+        pendingState = nil
+        pendingCritical = false
+        lastUpdateStart = .distantPast
+        waveLevels = nil
+        wavePhase = 0
+        lastWavePush = .distantPast
+        emptyTicks = 0
+        lyricWindowStart = -1
+        lyricWindowTrackID = nil
+
+        if let current = activity {
+            activity = nil
+            Task { await current.end(nil, dismissalPolicy: .immediate) }
+        }
+        for leftover in Activity<LyraActivityAttributes>.activities {
+            Task { await leftover.end(nil, dismissalPolicy: .immediate) }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            for leftover in Activity<LyraActivityAttributes>.activities {
+                await leftover.end(nil, dismissalPolicy: .immediate)
+            }
+        }
     }
 
     private func makeState(
-        player: PlayerService,
         track: Track,
-        now: Date
+        subtitle: String,
+        playing: Bool,
+        duration: Double,
+        elapsed: Double,
+        loved: Bool,
+        now: Date,
+        showLock: Bool,
+        showIsland: Bool,
+        showLyrics: Bool,
+        snapshot: (texts: [String], times: [Double], base: Int, active: Int),
+        lyricIndex: Int?
     ) -> LyraActivityAttributes.ContentState {
         var state = LyraActivityAttributes.ContentState()
-        let elapsed = max(0, player.progress)
-        let duration = max(player.duration, track.duration)
         state.title = track.name
-        state.subtitle = track.artistNames
-        state.isPlaying = player.isPlaying
+        state.subtitle = subtitle
+        state.isPlaying = playing
         state.artworkBase64 = artworkBase64
         state.elapsed = elapsed
         state.duration = duration
         state.timestamp = now
-        state.isLoved = AccountStore.shared.isLiked(track.id)
-
-        let showLyrics = SettingsManager.shared.lockScreenLyricsEnabled
+        state.isLoved = loved
         state.showLyrics = showLyrics
         state.showLockLyrics = showLyrics
-        state.showLockScreen = true
-        state.showDynamicIsland = true
+        state.showLockScreen = showLock
+        state.showDynamicIsland = showIsland
         if showLyrics {
-            let snapshot = lyricSnapshot(player: player, trackID: track.id, at: elapsed)
             state.lyricTexts = snapshot.texts
             state.lyricTimes = snapshot.times
             state.lyricBase = snapshot.base
             state.lyricActive = snapshot.active
-            state.lyricIndex = snapshot.active
+            state.lyricIndex = lyricIndex
         } else {
+            state.lyricTexts = []
             state.lyricTimes = []
-            state.lyricIndex = 0
+            state.lyricBase = 0
+            state.lyricActive = 0
+            state.lyricIndex = nil
         }
-
-        let spectrum = AudioSpectrum.shared
-        var levels: [Double] = []
-        for index in 0..<AudioSpectrum.bandCount {
-            levels.append(Double(spectrum.level(at: index)))
-        }
-        levels.append(Double(spectrum.backgroundLevel(at: 0)))
-        state.waveLevels = levels
-        state.wavePhase = now.timeIntervalSinceReferenceDate
+        state.waveLevels = waveLevels ?? []
+        state.wavePhase = Double(wavePhase)
         return state
     }
 
@@ -387,9 +632,8 @@ public final class LyraLiveActivityController {
         } else {
             return ([], [], 0, 0)
         }
-        // 二改：插件 v90 的五行稳定窗口——active 位于
-        // [windowStart+2, windowStart+3] 时窗口不移动，越界才重置到 active-2。
-        // 否则 active 会落到局部第 4 行，锁屏卡片只剩上一行+当前行、下方留空。
+        // 插件 v90 五行稳定窗口：active 位于 [windowStart+2, windowStart+3] 时窗口不移动，
+        // 越界才重置到 active-2。
         let maxStart = max(0, lines.count - 5)
         if lyricWindowStart < 0 || lyricWindowStart > maxStart
             || (activeLine < lyricWindowStart + 2 || activeLine > lyricWindowStart + 3) {
@@ -413,8 +657,18 @@ public final class LyraLiveActivityController {
             artworkTrackID = track.id
             artworkBase64 = artworkCache[track.id]
             artworkLoadingTrackID = nil
+            artworkTriedCapturedTrackID = nil
             artworkRetryAt = .distantPast
             artworkFailures = 0
+        }
+        // 二改：优先直接取系统 Now Playing 刚下载的原图（等价插件 CodaArtworkCapture）。
+        if artworkTriedCapturedTrackID != track.id,
+           let captured = NowPlayingManager.shared.latestArtwork(for: track.id) {
+            artworkTriedCapturedTrackID = track.id
+            if let encoded = Self.encodedArtwork(captured, maxEncodedLength: 2_600) {
+                storeArtwork(encoded, for: track.id)
+                return
+            }
         }
         guard artworkBase64 == nil else { return }
         // 下载中不重复发起；失败后按退避间隔重试（后台网络偶发失败也能补上封面）。
@@ -425,33 +679,34 @@ public final class LyraLiveActivityController {
         let trackID = track.id
         artworkLoadingTrackID = trackID
 
-        // 静态封面只用作灵动岛/锁屏实时活动缩略图；锁屏全屏动态封面由系统
-        // Now Playing 的 MPMediaItemAnimatedArtwork（NowPlayingManager）接管。
         Task { @MainActor in
             let image = await ImageCache.shared.image(for: url)
             guard self.artworkTrackID == trackID else { return }
             self.artworkLoadingTrackID = nil
-            guard let image, let encoded = Self.encodedArtwork(image, maxEncodedLength: 1800) else {
+            guard let image, let encoded = Self.encodedArtwork(image, maxEncodedLength: 2_600) else {
                 self.artworkFailures += 1
                 self.artworkRetryAt = Date().addingTimeInterval(min(15, 2 * Double(self.artworkFailures)))
                 return
             }
-            self.artworkCache[trackID] = encoded
-            if self.artworkCache.count > 40 {
-                // 简单控制内存上限，保留最近缓存即可。
-                self.artworkCache = [trackID: encoded]
-            }
-            self.artworkBase64 = encoded
+            self.storeArtwork(encoded, for: trackID)
             self.forceNextUpdate()
             self.tick()
         }
     }
 
-    /// 实时活动 state 有体积预算，方图按尺寸/质量逐级压到给定 base64 长度以内。
+    private func storeArtwork(_ encoded: String, for trackID: Int) {
+        artworkCache[trackID] = encoded
+        if artworkCache.count > 40 {
+            artworkCache = [trackID: encoded]
+        }
+        artworkBase64 = encoded
+    }
+
+    /// 插件 v96：state 有体积预算，方图按 128..48 / 0.5..0.12 逐级压到 2600 字符以内。
     private static func encodedArtwork(_ image: UIImage, maxEncodedLength: Int) -> String? {
-        for side in [160, 140, 120, 104, 96, 80, 64] as [CGFloat] {
+        for side in [128, 112, 96, 84, 72, 64, 56, 48] as [CGFloat] {
             let target = square(image, side: side)
-            for quality in [0.55, 0.44, 0.34, 0.26, 0.18, 0.12, 0.08] as [CGFloat] {
+            for quality in [0.5, 0.4, 0.32, 0.25, 0.18, 0.12] as [CGFloat] {
                 guard let data = target.jpegData(compressionQuality: quality) else { continue }
                 let encoded = data.base64EncodedString()
                 if encoded.count <= maxEncodedLength { return encoded }
@@ -464,7 +719,7 @@ public final class LyraLiveActivityController {
         let size = CGSize(width: side, height: side)
         let format = UIGraphicsImageRendererFormat.default()
         format.opaque = true
-        format.scale = 1
+        format.scale = 1.0
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             let from = image.size
             guard from.width > 0, from.height > 0 else { return }

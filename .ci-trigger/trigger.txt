@@ -1,1 +1,1 @@
-2026-12-19 beta4 live-activity-window-fix + qq-original-lyric-interpolator
+2026-12-19 beta5 full-live-activity-host-port

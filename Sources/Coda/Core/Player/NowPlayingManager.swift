@@ -18,6 +18,16 @@ final class NowPlayingManager {
     private var playbackStateCancellables: Set<AnyCancellable> = []
     private var info: [String: Any] = [:]
     private var baseArtist = ""
+    #if os(iOS)
+    /// 二改：实时活动宿主等价于 coda-plugins 的 CodaArtworkCapture——
+    /// 直接保留 NowPlayingManager 刚下载的原始封面，避免实时活动重复下载或拿不到图。
+    private var artworkTrackID: Int?
+    private var latestArtworkImage: UIImage?
+    func latestArtwork(for trackID: Int) -> UIImage? {
+        guard artworkTrackID == trackID else { return nil }
+        return latestArtworkImage
+    }
+    #endif
 
     private init() {}
 
@@ -194,6 +204,10 @@ final class NowPlayingManager {
 
     func updateMetadata(for track: Track, duration: TimeInterval) {
         baseArtist = track.artistNames
+        #if os(iOS)
+        artworkTrackID = track.id
+        latestArtworkImage = nil
+        #endif
         info = [
             MPMediaItemPropertyTitle: track.name,
             MPMediaItemPropertyArtist: track.artistNames,
@@ -217,9 +231,11 @@ final class NowPlayingManager {
         if let url = track.album.picUrl?.resizedImageURL(1024) {
             artworkTask = Task { [weak self] in
                 let apply: ImageCache.CachedImageHandler = { [weak self] image in
-                    guard let self, !Task.isCancelled else { return }
+                    guard let self, !Task.isCancelled,
+                          self.player?.currentTrack?.id == track.id else { return }
                     let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                     self.info[MPMediaItemPropertyArtwork] = artwork
+                    self.latestArtworkImage = image
                     MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
                 }
                 if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {

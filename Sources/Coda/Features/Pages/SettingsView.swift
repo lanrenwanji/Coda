@@ -227,12 +227,14 @@ private struct GeneralSettingsPage: View {
             Section {
                 toggle("锁屏 / 灵动岛实时活动", detail: "在锁屏歌词卡片和灵动岛显示正在播放的歌曲、歌词与控制按钮", isOn: $settings.liveActivityEnabled)
                 if settings.liveActivityEnabled {
+                    toggle("锁屏显示", detail: "在锁屏显示实时活动卡片", isOn: $settings.liveActivityLockScreenEnabled)
+                    toggle("灵动岛显示", detail: "在灵动岛显示当前播放与歌词", isOn: $settings.liveActivityDynamicIslandEnabled)
                     toggle("锁屏显示歌词", detail: "在锁屏实时活动卡片中显示当前歌词", isOn: $settings.lockScreenLyricsEnabled)
                 }
             } header: {
                 Text("实时活动")
             } footer: {
-                Text("锁屏全屏封面由系统 Now Playing 呈现（iOS 26）：点锁屏上的大封面即可全屏展开；开启「动态封面」并匹配到动态封面时，全屏封面会随播放动态变化。后台刷新由系统音频后台播放支持，不再申请定位权限。")
+                Text("按 lanrenwanji/coda-plugins 实时活动宿主完整移植：播放时申请粗略定位权限用于后台保活，确保锁屏/息屏后歌词、封面与声纹继续刷新（位置不保存、不上传）。ActivityKit 不支持只保留锁屏或只保留灵动岛，关闭任意一个显示面会收起整个实时活动。锁屏全屏封面仍由系统 Now Playing 呈现。")
             }
             Section {
                 toggle("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
