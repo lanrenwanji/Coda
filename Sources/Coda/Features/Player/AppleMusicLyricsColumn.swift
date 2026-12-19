@@ -856,16 +856,17 @@ private struct AppleMusicLyricRow: View, Equatable {
             // 非当前行的 LyricMainText 内层不再二次乘 0.25，这里给出最终行透明度。
             let d = abs(distance)
             if distance < 0 {
-                if d == 1 { return 0.34 }
-                if d == 2 { return 0.24 }
-                return max(0.10, 0.18 - Double(d - 2) * 0.04)
+                if d == 1 { return 0.52 }
+                if d == 2 { return 0.44 }
+                return max(0.38, 0.42 - Double(d - 2) * 0.015)
             }
             if d == 0 { return 1.0 }
-            if d == 1 { return 0.52 }
-            if d == 2 { return 0.44 }
-            if d == 3 { return 0.36 }
-            if d == 4 { return 0.28 }
-            return max(0.16, 0.24 - Double(d - 4) * 0.03)
+            if d == 1 { return 0.64 }
+            if d == 2 { return 0.58 }
+            if d == 3 { return 0.53 }
+            if d == 4 { return 0.48 }
+            if d == 5 { return 0.43 }
+            return max(0.38, 0.42 - Double(d - 5) * 0.01)
         }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
     }
@@ -891,7 +892,7 @@ private struct AppleMusicLyricRow: View, Equatable {
               !blurGate.suppressed else { return 0 }
         if qq {
             let d = abs(distance)
-            return d <= 2 ? 0 : min(3.2, CGFloat(d - 2) * 1.0)
+            return d <= 3 ? 0 : min(2.2, CGFloat(d - 3) * 0.7)
         }
         return min(3.5, CGFloat(abs(distance)) * 0.65)
     }

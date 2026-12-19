@@ -283,6 +283,7 @@ final class SettingsManager: ObservableObject {
         ]
         #if os(iOS)
         static let motionCover = "settings.motionCover"
+        static let motionCoverLowData = "settings.motionCoverLowData"
         static let keepNowPlayingAwake = "settings.keepNowPlayingAwake"
         static let mixWithOtherApps = "settings.mixWithOtherApps"
         static let shakeToRotate = "settings.shakeToRotate"
@@ -559,6 +560,11 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("动态封面", oldValue, motionCoverEnabled); UserDefaults.standard.set(motionCoverEnabled, forKey: Keys.motionCover) }
     }
 
+    /// 二改：允许在系统低数据模式下也下载动态封面（默认关闭，遵守低数据模式）。
+    @Published var motionCoverLowDataEnabled: Bool {
+        didSet { RunLog.setting("低数据模式下载动态封面", oldValue, motionCoverLowDataEnabled); UserDefaults.standard.set(motionCoverLowDataEnabled, forKey: Keys.motionCoverLowData) }
+    }
+
     /// Shake the device to flip between portrait and landscape, even with
     /// the system orientation lock on.
     @Published var shakeToRotate: Bool {
@@ -667,6 +673,7 @@ final class SettingsManager: ObservableObject {
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
         mixWithOtherApps = defaults.bool(forKey: Keys.mixWithOtherApps)
         motionCoverEnabled = defaults.bool(forKey: Keys.motionCover)
+        motionCoverLowDataEnabled = defaults.bool(forKey: Keys.motionCoverLowData)
         shakeToRotate = defaults.bool(forKey: Keys.shakeToRotate)
         #endif
         desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false

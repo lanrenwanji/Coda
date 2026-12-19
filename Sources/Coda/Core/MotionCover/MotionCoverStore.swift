@@ -164,18 +164,26 @@ struct MotionCoverFetcher: Sendable {
 
     let session: URLSession
 
-    init(session: URLSession = MotionCoverFetcher.defaultSession) { self.session = session }
+    init(session: URLSession? = nil) {
+        self.session = session ?? (UserDefaults.standard.bool(forKey: "settings.motionCoverLowData")
+            ? Self.lowDataAllowedSession : Self.defaultSession)
+    }
 
-    static let defaultSession: URLSession = {
+    private static func makeSession(allowsConstrained: Bool) -> URLSession {
         // Pages are parsed once and the result is kept, so nothing is cached
         // here; no cookies either, the pages are public.
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 120
-        configuration.allowsConstrainedNetworkAccess = false
+        configuration.allowsConstrainedNetworkAccess = allowsConstrained
         configuration.httpAdditionalHeaders = ["User-Agent": userAgent]
         return URLSession(configuration: configuration)
-    }()
+    }
+
+    /// 默认遵守系统低数据模式（constrained=false 时系统拒绝请求）。
+    static let defaultSession: URLSession = makeSession(allowsConstrained: false)
+    /// 用户打开「低数据模式下下载动态封面」后使用的会话。
+    static let lowDataAllowedSession: URLSession = makeSession(allowsConstrained: true)
 
     func find(_ track: Track) async throws -> MotionCoverMatcher.Outcome {
         try await MotionCoverMatcher(

@@ -246,10 +246,13 @@ private struct GeneralSettingsPage: View {
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面和锁屏全屏封面中显示", isOn: $settings.motionCoverEnabled)
+                    if settings.motionCoverEnabled {
+                        toggle("低数据模式下下载动态封面", detail: "开启后即使系统开启低数据模式，也会下载每张约 10 MB 的动态封面", isOn: $settings.motionCoverLowDataEnabled)
+                    }
                 } header: {
                     Text("实验性功能")
                 } footer: {
-                    Text("每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。")
+                    Text("每张专辑的视频约 10 MB，仅下载一次；默认在低数据模式下不下载，可打开上方开关允许。匹配不到时显示静态封面。")
                 }
             }
         }
