@@ -248,7 +248,7 @@ final class NowPlayingManager {
     }
 
     /// 二改：iOS 26 锁屏全屏封面。无论是否有动态封面，都给系统提供一份
-    /// 3:4 的 `MPMediaItemAnimatedArtwork`（静态封面模糊铺底 + 完整封面居中），
+    /// 3:4 的 `MPMediaItemAnimatedArtwork`（封面 aspect-fill 满屏铺满），
     /// 这样锁屏上点封面即可进入系统全屏封面；匹配到动态封面后换成动态视频。
     private func prepareAnimatedArtwork(for track: Track?) {
         motionTask?.cancel()
@@ -294,13 +294,13 @@ final class NowPlayingManager {
 
         let artworkID: String
         if let videoURL {
-            artworkID = "lyra.motion.safe3x4v3.full." + videoURL.deletingPathExtension().lastPathComponent
+            artworkID = "lyra.motion.fullbleed3x4v4." + videoURL.deletingPathExtension().lastPathComponent
         } else {
-            artworkID = "lyra.static.safe3x4v3.full." + String(track.id)
+            artworkID = "lyra.static.fullbleed3x4v4." + String(track.id)
         }
 
-        // 二改：锁屏全屏封面要全屏显示——封面短边占满屏幕宽度，上下用模糊背景补满。
-        // 3:4 画布内完整封面按画布宽度 100% 居中，不再缩进安全区。
+        // 二改 beta11：恢复之前用户认可的满屏封面效果——封面铺满 3:4 画布，
+        // 不再缩进安全区或加内部模糊上下边。
         let safeWidthFraction = Self.artworkSafeWidthFraction()
         let artwork = MPMediaItemAnimatedArtwork(
             artworkID: artworkID,
@@ -319,11 +319,11 @@ final class NowPlayingManager {
         info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = artwork
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         RunLog.info(.playback, videoURL == nil
-            ? "已启用锁屏全屏封面（静态 3:4 安全居中）: \(track.name)"
-            : "已启用锁屏全屏动态封面（3:4 安全居中）: \(videoURL!.lastPathComponent)")
+            ? "已启用锁屏全屏封面（静态 3:4 满屏铺满）: \(track.name)"
+            : "已启用锁屏全屏动态封面（3:4 满屏铺满）: \(videoURL!.lastPathComponent)")
     }
 
-    /// 锁屏全屏封面改为封面铺满屏幕宽度（短边占满屏幕），上下剩余区域由模糊背景补满。
+    /// 满屏封面模式：ThreeFourArtwork 内部直接 aspect-fill 铺满画布。
     private static func artworkSafeWidthFraction() -> CGFloat {
         1.0
     }

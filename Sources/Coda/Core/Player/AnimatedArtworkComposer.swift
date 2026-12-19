@@ -3,19 +3,17 @@ import AVFoundation
 import CoreImage
 import Foundation
 
-/// 把 Apple Music 动态封面重新排版成「3:4 安全居中」视频：
-/// 原始视频完整缩放进 3:4 画布中央安全区，周围用同一段视频的模糊放大画面铺底。
-/// 这样 iOS 26 锁屏全屏封面按屏幕比例裁切时，只会裁掉模糊底色，不会裁掉封面内容。
+/// 把 Apple Music 动态封面重新排版成「3:4 满屏封面」视频：
+/// 原始视频按 aspect-fill 居中铺满 3:4 画布，恢复用户认可的锁屏全屏视觉效果。
 actor AnimatedArtworkComposer {
     static let shared = AnimatedArtworkComposer()
 
     private var inflight: [String: Task<URL?, Never>] = [:]
 
     func video(for sourceURL: URL, safeWidthFraction: CGFloat) async -> URL? {
-        let fractionKey = Int((max(0.1, min(1, safeWidthFraction)) * 1000).rounded())
-        let directory = CodaPaths.motionCovers.appendingPathComponent("three-by-four-v3", isDirectory: true)
+        let directory = CodaPaths.motionCovers.appendingPathComponent("three-by-four-v4-fullbleed", isDirectory: true)
         let base = sourceURL.deletingPathExtension().lastPathComponent
-        let destination = directory.appendingPathComponent("\(base)-3x4-\(fractionKey).mp4")
+        let destination = directory.appendingPathComponent("\(base)-3x4-fullbleed.mp4")
         if FileManager.default.fileExists(atPath: destination.path) {
             return destination
         }

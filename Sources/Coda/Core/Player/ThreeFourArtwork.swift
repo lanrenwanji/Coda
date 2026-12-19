@@ -3,7 +3,9 @@ import CoreImage
 import UIKit
 
 /// iOS 26 锁屏全屏封面使用的 3:4 素材排版。
-/// 封面按画布宽度铺满（短边占满屏幕），上下剩余区域用同一封面的模糊放大图铺底补成全屏。
+/// 二改 beta11：恢复 beta6 之前用户认可的满屏铺满效果——封面按 aspect-fill
+/// 居中铺满 3:4 画布（短边铺满、长边居中裁切，不出现内部缩小方块和上下模糊横带），
+/// 让系统在锁屏上直接呈现全屏封面视觉。
 enum ThreeFourArtwork {
     static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
@@ -27,35 +29,12 @@ enum ThreeFourArtwork {
 
     static func compose(source: CIImage, targetSize: CGSize, safeWidthFraction: CGFloat) -> CIImage {
         let bounds = CGRect(origin: .zero, size: targetSize)
-
-        // 背景：低分辨率按比例铺满 -> 高斯模糊 -> 放大回 3:4 画布，降低逐帧开销。
-        let lowSize = CGSize(width: max(1, (targetSize.width * 0.25).rounded()),
-                             height: max(1, (targetSize.height * 0.25).rounded()))
-        let lowBounds = CGRect(origin: .zero, size: lowSize)
-        let blurredLow = aspectFill(source, to: lowSize)
-            .clampedToExtent()
-            .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(3, lowSize.width * 0.055)])
-            .cropped(to: lowBounds)
-        let background = blurredLow
-            .transformed(by: CGAffineTransform(scaleX: targetSize.width / lowSize.width,
-                                               y: targetSize.height / lowSize.height))
-            .cropped(to: bounds)
-        let dimmed = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0.22))
-            .cropped(to: bounds)
-            .composited(over: background)
-
-        // 前景：完整封面等比缩放，放进 3:4 画布中央安全区，不裁切任何一边。
-        let extent = source.extent
-        guard extent.width > 0, extent.height > 0 else { return dimmed }
-        let safeSide = targetSize.width * max(0.1, min(1, safeWidthFraction))
-        let scale = min(safeSide / extent.width, safeSide / extent.height)
-        let drawWidth = extent.width * scale
-        let drawHeight = extent.height * scale
-        let dx = (targetSize.width - drawWidth) / 2 - extent.minX * scale
-        let dy = (targetSize.height - drawHeight) / 2 - extent.minY * scale
-        let transform = CGAffineTransform(translationX: dx, y: dy).scaledBy(x: scale, y: scale)
-        let foreground = source.transformed(by: transform)
-        return foreground.composited(over: dimmed)
+        guard source.extent.width > 0, source.extent.height > 0 else {
+            return CIImage(color: .black).cropped(to: bounds)
+        }
+        // 满屏封面：等比放大到短边铺满 3:4 画布，长边超出部分居中裁切。
+        // safeWidthFraction 仅为兼容旧调用保留，不再用于缩小封面。
+        return aspectFill(source, to: targetSize).cropped(to: bounds)
     }
 
     private static func aspectFill(_ source: CIImage, to size: CGSize) -> CIImage {
