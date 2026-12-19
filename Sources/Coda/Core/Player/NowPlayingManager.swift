@@ -228,7 +228,9 @@ final class NowPlayingManager {
         motionTask = nil
         // 1024px: the lock screen's tap-to-fullscreen artwork presentation
         // needs high-resolution art to engage.
-        if let url = track.album.picUrl?.resizedImageURL(1024) {
+        // 锁屏封面使用高分辨率（QQ 图床最高 1500 档），避免系统全屏封面放大发糊。
+        if let pic = track.album.picUrl, !pic.isEmpty,
+           let url = pic.resizedImageURL(1600) ?? URL(string: pic) {
             artworkTask = Task { [weak self] in
                 let apply: ImageCache.CachedImageHandler = { [weak self] image in
                     guard let self, !Task.isCancelled,
@@ -288,15 +290,15 @@ final class NowPlayingManager {
         let videoURL = videoURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         let picURL: URL? = track.album.picUrl.flatMap { raw in
             guard !raw.isEmpty else { return nil }
-            return raw.resizedImageURL(1024) ?? URL(string: raw)
+            return raw.resizedImageURL(1600) ?? URL(string: raw)
         }
         guard videoURL != nil || picURL != nil else { return }
 
         let artworkID: String
         if let videoURL {
-            artworkID = "lyra.motion.fullbleed3x4v4." + videoURL.deletingPathExtension().lastPathComponent
+            artworkID = "lyra.motion.fullbleed3x4v5." + videoURL.deletingPathExtension().lastPathComponent
         } else {
-            artworkID = "lyra.static.fullbleed3x4v4." + String(track.id)
+            artworkID = "lyra.static.fullbleed3x4v5." + String(track.id)
         }
 
         // 二改 beta11：恢复之前用户认可的满屏封面效果——封面铺满 3:4 画布，
@@ -332,7 +334,7 @@ final class NowPlayingManager {
     private static func previewFrame(of url: URL, matching size: CGSize, safeWidthFraction: CGFloat) async -> UIImage? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 1440, height: 1440)
+        generator.maximumSize = CGSize(width: 2880, height: 2880)
         guard let result = try? await generator.image(at: .zero) else { return nil }
         let frame = UIImage(cgImage: result.image)
         return ThreeFourArtwork.compose(image: frame,

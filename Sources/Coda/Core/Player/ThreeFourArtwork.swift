@@ -12,7 +12,8 @@ enum ThreeFourArtwork {
     static func targetSize(for requested: CGSize) -> CGSize {
         let height: CGFloat
         if requested.width > 0, requested.height > 0 {
-            height = min(max(1, requested.height.rounded()), 1600)
+            // 高分辨率锁屏全屏封面：最高 2160×2880，避免系统放大发糊。
+            height = min(max(1, requested.height.rounded()), 2880)
         } else {
             height = 800
         }

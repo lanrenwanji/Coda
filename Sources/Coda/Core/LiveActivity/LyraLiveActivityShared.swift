@@ -141,6 +141,8 @@ private enum LyraMediaRemote {
 
 @available(iOS 17.0, *)
 public struct LyraLiveToggleIntent: LiveActivityIntent {
+    // 只供实时活动按钮使用，不暴露到快捷指令/搜索，避免与 AppShortcuts 重复。
+    public static var isDiscoverable: Bool { false }
     public static let title: LocalizedStringResource = "播放暂停"
     public static var openAppWhenRun: Bool = false
 
@@ -156,6 +158,8 @@ public struct LyraLiveToggleIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 public struct LyraLiveNextIntent: LiveActivityIntent {
+    // 只供实时活动按钮使用，不暴露到快捷指令/搜索，避免与 AppShortcuts 重复。
+    public static var isDiscoverable: Bool { false }
     public static let title: LocalizedStringResource = "下一首"
     public static var openAppWhenRun: Bool = false
 
@@ -171,6 +175,8 @@ public struct LyraLiveNextIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 public struct LyraLivePreviousIntent: LiveActivityIntent {
+    // 只供实时活动按钮使用，不暴露到快捷指令/搜索，避免与 AppShortcuts 重复。
+    public static var isDiscoverable: Bool { false }
     public static let title: LocalizedStringResource = "上一首"
     public static var openAppWhenRun: Bool = false
 
@@ -186,6 +192,8 @@ public struct LyraLivePreviousIntent: LiveActivityIntent {
 
 @available(iOS 17.0, *)
 public struct LyraLiveFavoriteIntent: LiveActivityIntent {
+    // 只供实时活动按钮使用，不暴露到快捷指令/搜索，避免与 AppShortcuts 重复。
+    public static var isDiscoverable: Bool { false }
     public static let title: LocalizedStringResource = "喜欢"
     public static var openAppWhenRun: Bool = false
 

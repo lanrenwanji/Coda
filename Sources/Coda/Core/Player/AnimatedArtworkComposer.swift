@@ -11,7 +11,7 @@ actor AnimatedArtworkComposer {
     private var inflight: [String: Task<URL?, Never>] = [:]
 
     func video(for sourceURL: URL, safeWidthFraction: CGFloat) async -> URL? {
-        let directory = CodaPaths.motionCovers.appendingPathComponent("three-by-four-v4-fullbleed", isDirectory: true)
+        let directory = CodaPaths.motionCovers.appendingPathComponent("three-by-four-v5-fullbleed", isDirectory: true)
         let base = sourceURL.deletingPathExtension().lastPathComponent
         let destination = directory.appendingPathComponent("\(base)-3x4-fullbleed.mp4")
         if FileManager.default.fileExists(atPath: destination.path) {
@@ -62,7 +62,7 @@ actor AnimatedArtworkComposer {
             guard reader.canAdd(output) else { return nil }
             reader.add(output)
 
-            let target = CGSize(width: 1440, height: 1920)
+            let target = CGSize(width: 2160, height: 2880)
             let directory = destination.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let temporary = directory.appendingPathComponent(UUID().uuidString + ".mp4")
@@ -74,7 +74,7 @@ actor AnimatedArtworkComposer {
                 AVVideoWidthKey: Int(target.width),
                 AVVideoHeightKey: Int(target.height),
                 AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: 3_500_000,
+                    AVVideoAverageBitRateKey: 10_000_000,
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                     AVVideoMaxKeyFrameIntervalKey: 30,
                 ] as [String: Any],

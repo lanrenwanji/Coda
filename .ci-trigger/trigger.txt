@@ -1,1 +1,1 @@
-2026-12-19 beta13 compact-27 lyric-frontier live-artwork-fit v3
+2026-12-20 beta14 lyric-performance lockscreen-hires shortcuts-dedupe

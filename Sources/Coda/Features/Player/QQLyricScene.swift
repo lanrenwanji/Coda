@@ -260,13 +260,25 @@ final class QQLyricScene {
         let pad = Int(ceil(Double(lineHeight) * 0.09)) + 3
         let outH = h + pad * 2
         guard w > 0, outH > 0, w < 8192, outH < 16384 else { return nil }
-        var output = [UInt8](repeating: 0, count: w * outH * 4)
+        var output = Data(count: w * outH * 4)
         let srcAlpha = alpha
         let lineHeightF = lineHeight
         let playedScale = Self.playedScale
         let liftAmount = Self.liftAmount
         let glowWidth = Self.glowWidthFactor * lineHeightF
         let glowEnabled = Self.glowIntensity > 0.01 && glowWidth > 0.0001
+        let defR = palette.defaultColor.r
+        let defG = palette.defaultColor.g
+        let defB = palette.defaultColor.b
+        let defA = palette.defaultColor.a
+        let hiR = palette.highlight.r
+        let hiG = palette.highlight.g
+        let hiB = palette.highlight.b
+        let hiA = palette.highlight.a
+        let glowR = palette.glow.r
+        let glowG = palette.glow.g
+        let glowB = palette.glow.b
+        let glowA = palette.glow.a
 
         // Frame-level per-row ball and played-edge state.
         var rowBallActive = [Bool](repeating: false, count: rows.count)
@@ -328,8 +340,9 @@ final class QQLyricScene {
         }
 
         srcAlpha.withUnsafeBufferPointer { alphaBuf in
-            output.withUnsafeMutableBufferPointer { outBuf in
-                guard let aPtr = alphaBuf.baseAddress, let oPtr = outBuf.baseAddress else { return }
+            output.withUnsafeMutableBytes { rawOut in
+                guard let aPtr = alphaBuf.baseAddress,
+                      let oPtr = rawOut.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
                 for (rowIndex, row) in rows.enumerated() {
                     let ballActive = rowBallActive[rowIndex]
                     let ballX = rowBallX[rowIndex]
@@ -390,6 +403,16 @@ final class QQLyricScene {
                             let outRow = pad + oy
                             guard outRow >= 0, outRow < outH else { oy += 1; continue }
                             let dstRow = oPtr.advanced(by: outRow * w * 4)
+                            // 非球体区域整行采样参数一致，提前算好 Y 权重。
+                            let baseFy = sourceY - 0.5
+                            let baseIy = Int(floor(baseFy))
+                            let baseTy = baseFy - Float(baseIy)
+                            let baseY0 = min(max(baseIy, 0), h - 1)
+                            let baseY1 = min(max(baseIy + 1, 0), h - 1)
+                            let baseRow0 = aPtr.advanced(by: baseY0 * w)
+                            let baseRow1 = aPtr.advanced(by: baseY1 * w)
+                            let r2 = radius * radius
+                            let invRadius = 1 / max(radius, 0.000001)
                             var ox = xBegin
                             while ox < xEnd {
                                 let px = Float(ox) + 0.5
@@ -399,43 +422,63 @@ final class QQLyricScene {
                                 }
 
                                 // y.glsl: ball region + vertical resampling.
-                                var intensity: Float = 0
+                                var ballResampled = false
+                                var sampleY = sourceY
                                 if ballActive {
                                     let dx = px - ballX
                                     let dy = sourceY - ballY
                                     let dist2 = dx * dx + dy * dy
-                                    let r2 = radius * radius
                                     if dist2 < r2 {
-                                        let normDist = (dist2.squareRoot()) / max(radius, 0.000001)
+                                        let normDist = dist2.squareRoot() * invRadius
                                         let t = 1 - min(max(normDist, 0), 1)
-                                        intensity = t * t * (3 - 2 * t)
+                                        let intensity = t * t * (3 - 2 * t)
+                                        if intensity > 0.02 {
+                                            let relative = row.bottom - sampleY
+                                            let denom = max(1 - (1 - Self.ballMinScaleY) * intensity, 0.01)
+                                            sampleY = row.bottom - relative / denom
+                                            let clampMin = row.top
+                                            var clampMax = row.bottom
+                                            if rowIndex < rows.count - 1 {
+                                                clampMax = max(clampMin, row.bottom - 1)
+                                            }
+                                            sampleY = min(max(sampleY, clampMin), clampMax)
+                                            ballResampled = true
+                                        }
                                     }
-                                }
-                                var sampleX = px
-                                var sampleY = sourceY
-                                if intensity > 0.02 {
-                                    let relative = row.bottom - sampleY
-                                    let denom = max(1 - (1 - Self.ballMinScaleY) * intensity, 0.01)
-                                    sampleY = row.bottom - relative / denom
-                                    let clampMin = row.top
-                                    var clampMax = row.bottom
-                                    if rowIndex < rows.count - 1 {
-                                        clampMax = max(clampMin, row.bottom - 1)
-                                    }
-                                    sampleY = min(max(sampleY, clampMin), clampMax)
                                 }
 
-                                let glyph = Self.bilinearAlpha(aPtr, w: w, h: h, x: sampleX, y: sampleY)
+                                let glyph: Float
+                                if ballResampled {
+                                    glyph = Self.bilinearAlpha(aPtr, w: w, h: h, x: px, y: sampleY)
+                                } else {
+                                    let fx = px - 0.5
+                                    let ix = Int(floor(fx))
+                                    let tx = fx - Float(ix)
+                                    let x0 = min(max(ix, 0), w - 1)
+                                    let x1 = min(max(ix + 1, 0), w - 1)
+                                    let a00 = Int(baseRow0[x0])
+                                    let a01 = Int(baseRow0[x1])
+                                    let a10 = Int(baseRow1[x0])
+                                    let a11 = Int(baseRow1[x1])
+                                    // 透明像素直接跳过，避免无意义的浮点采样与着色计算。
+                                    if (a00 | a01 | a10 | a11) == 0 {
+                                        ox += 1
+                                        continue
+                                    }
+                                    let top = Float(a00) + Float(a01 - a00) * tx
+                                    let bottom = Float(a10) + Float(a11 - a10) * tx
+                                    glyph = (top + (bottom - top) * baseTy) * (1.0 / 255.0)
+                                }
                                 if glyph <= 0.0001 {
                                     ox += 1
                                     continue
                                 }
 
                                 let mask: Float = (maskX >= 0 && px <= maskX) ? 1 : 0
-                                var r = palette.defaultColor.r + (palette.highlight.r - palette.defaultColor.r) * mask
-                                var g = palette.defaultColor.g + (palette.highlight.g - palette.defaultColor.g) * mask
-                                var b = palette.defaultColor.b + (palette.highlight.b - palette.defaultColor.b) * mask
-                                var a = palette.defaultColor.a + (palette.highlight.a - palette.defaultColor.a) * mask
+                                var r = defR + (hiR - defR) * mask
+                                var g = defG + (hiG - defG) * mask
+                                var b = defB + (hiB - defB) * mask
+                                let a = defA + (hiA - defA) * mask
                                 var finalAlpha = glyph * a
 
                                 // y.glsl: three-stop glow band replaces color.
@@ -444,18 +487,20 @@ final class QQLyricScene {
                                     var glowT = (px - glowStart) / (glowEnd - glowStart)
                                     glowT = min(max(glowT, 0), 1)
                                     if glowT <= 0.82 {
-                                        let t = smoothstep(glowT / 0.82)
-                                        r = palette.highlight.r + (palette.glow.r - palette.highlight.r) * t
-                                        g = palette.highlight.g + (palette.glow.g - palette.highlight.g) * t
-                                        b = palette.highlight.b + (palette.glow.b - palette.highlight.b) * t
-                                        let ga = palette.highlight.a + (palette.glow.a - palette.highlight.a) * t
+                                        let q = glowT / 0.82
+                                        let t = q * q * (3 - 2 * q)
+                                        r = hiR + (glowR - hiR) * t
+                                        g = hiG + (glowG - hiG) * t
+                                        b = hiB + (glowB - hiB) * t
+                                        let ga = hiA + (glowA - hiA) * t
                                         finalAlpha = ga * glyph
                                     } else {
-                                        let t = smoothstep((glowT - 0.82) / 0.18)
-                                        r = palette.glow.r + (palette.defaultColor.r - palette.glow.r) * t
-                                        g = palette.glow.g + (palette.defaultColor.g - palette.glow.g) * t
-                                        b = palette.glow.b + (palette.defaultColor.b - palette.glow.b) * t
-                                        let ga = palette.glow.a + (palette.defaultColor.a - palette.glow.a) * t
+                                        let q = (glowT - 0.82) / 0.18
+                                        let t = q * q * (3 - 2 * q)
+                                        r = glowR + (defR - glowR) * t
+                                        g = glowG + (defG - glowG) * t
+                                        b = glowB + (defB - glowB) * t
+                                        let ga = glowA + (defA - glowA) * t
                                         finalAlpha = ga * glyph
                                     }
                                 }
@@ -477,7 +522,7 @@ final class QQLyricScene {
             }
         }
 
-        let data = Data(output)
+        let data = output
         guard let provider = CGDataProvider(data: data as CFData),
               let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let cgImage = CGImage(
