@@ -162,6 +162,8 @@ struct FirstLaunchOnboarding: ViewModifier {
     private func finish() {
         completed = true
         isPresented = false
+        // 二改：跳过登录时自动启用默认平台的游客浏览，推荐页不再空白。
+        AggregateMode.shared.enableDefaultGuestBrowsingIfNeeded()
     }
 
     /// Declining quits. iOS has no public quit API: return to the Home Screen

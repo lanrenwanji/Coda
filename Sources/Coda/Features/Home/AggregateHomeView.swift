@@ -7,6 +7,7 @@ struct AggregateHomeView: View {
     @ObservedObject private var mode = AggregateMode.shared
     @StateObject private var model = AggregateHomeModel.shared
     @ObservedObject private var accounts = MusicAccountManager.shared
+    @Environment(\.openLogin) private var openLogin
 
     private var providerKey: String {
         mode.browsingProviders.map { "\($0.rawValue):\(mode.userID(of: $0) ?? "")" }.joined(separator: "|")
@@ -64,9 +65,26 @@ struct AggregateHomeView: View {
     }
 
     private var emptyPage: some View {
-        Text("无内容")
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 360)
+        VStack(spacing: 12) {
+            Image(systemName: "music.note.list")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text("还没有启用音乐平台")
+                .font(.headline)
+            Text("登录音乐账号，或先用游客模式浏览推荐与歌单。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("登录音乐账号") { openLogin() }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 4)
+            Button("游客模式浏览") {
+                AggregateMode.shared.enableDefaultGuestBrowsing()
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, minHeight: 360)
     }
 }
 

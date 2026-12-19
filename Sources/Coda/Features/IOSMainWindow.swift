@@ -893,6 +893,7 @@ public struct IOSMainWindow: View {
             .task {
                 await DownloadManager.shared.start()
                 await account.bootstrap()
+                AggregateMode.shared.enableDefaultGuestBrowsingIfNeeded()
                 if settings.autoCheckUpdates {
                     IOSUpdater.shared.check(interactive: false)
                 }
@@ -1077,21 +1078,27 @@ public struct IOSMainWindow: View {
 
     @ViewBuilder
     private var tabInterface: some View {
-        Group {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *), settings.bottomBarStyle != .safari {
-                iOS26TabInterface
-            } else {
-                customTabInterface
-            }
-            #else
+        if settings.bottomBarStyle == .safari {
+            // 二改：Safari 风格自带三块独立玻璃底栏（圆按钮 + 播放胶囊），
+            // 不再挂系统 tab 栏 / mini player accessory。
             customTabInterface
-            #endif
+        } else {
+            Group {
+                #if compiler(>=6.2)
+                if #available(iOS 26.0, *) {
+                    iOS26TabInterface
+                } else {
+                    customTabInterface
+                }
+                #else
+                customTabInterface
+                #endif
+            }
+            .modifier(MiniPlayerAccessoryModifier(
+                transitionNamespace: nowPlayingTransition,
+                isEnabled: !isPhoneLandscape
+            ))
         }
-        .modifier(MiniPlayerAccessoryModifier(
-            transitionNamespace: nowPlayingTransition,
-            isEnabled: !isPhoneLandscape
-        ))
     }
 
     #if compiler(>=6.2)
@@ -1155,10 +1162,19 @@ public struct IOSMainWindow: View {
             .onChange(of: selectedTab) { pagerTab = $0 }
 
             if !isPhoneLandscape {
-                GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
-                    .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-                    .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
-                    .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+                if settings.bottomBarStyle == .safari {
+                    // 二改：CodaTweak 同款 Safari 底栏，左右 27pt、底边距 28pt。
+                    SafariTabBar(selection: tabSelection, onReselect: popToRoot)
+                        .padding(.horizontal, 27)
+                        .padding(.bottom, 28)
+                        .frame(maxWidth: .infinity)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                } else {
+                    GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
+                        .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
+                        .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
+                        .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+                }
             }
         }
     }

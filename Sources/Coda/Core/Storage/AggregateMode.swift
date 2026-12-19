@@ -144,6 +144,9 @@ final class AggregateMode: ObservableObject {
             } else {
                 try manager.useSession(of: item)
             }
+            if guestProviders.remove(item.provider) != nil {
+                defaults.set(guestProviders.map(\.rawValue).sorted(), forKey: Self.guestKey)
+            }
             setEnabled(true, provider: item.provider)
             await adoptBase()
             await refresh(force: true)
@@ -160,6 +163,28 @@ final class AggregateMode: ObservableObject {
         if enable { guestProviders.insert(provider) } else { guestProviders.remove(provider) }
         defaults.set(guestProviders.map(\.rawValue).sorted(), forKey: Self.guestKey)
         if enable { setEnabled(true, provider: provider) }
+        account.objectWillChange.send()
+    }
+
+    /// 二改：没有任何账号、也没启用过游客平台时，自动开一个默认平台的游客浏览，
+    /// 避免「推荐」「探索」页一直只显示「无内容」。优先网易云，其次列表里的第一个平台。
+    func enableDefaultGuestBrowsingIfNeeded() {
+        guard browsingProviders.isEmpty, manager.accounts.isEmpty, !account.hasAuthCookie else { return }
+        enableDefaultGuestBrowsing()
+    }
+
+    /// 二改：手动开启默认游客平台（空状态页里的「游客模式浏览」按钮）。
+    func enableDefaultGuestBrowsing() {
+        guard browsingProviders.isEmpty else { return }
+        let candidates = order.filter { isEnabled($0) }
+        let fallback = order
+        guard let provider = candidates.first(where: { $0 == .netease })
+                ?? candidates.first
+                ?? fallback.first(where: { $0 == .netease })
+                ?? fallback.first else { return }
+        guestProviders.insert(provider)
+        defaults.set(guestProviders.map(\.rawValue).sorted(), forKey: Self.guestKey)
+        setEnabled(true, provider: provider)
         account.objectWillChange.send()
     }
 

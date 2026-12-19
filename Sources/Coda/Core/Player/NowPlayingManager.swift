@@ -186,8 +186,9 @@ final class NowPlayingManager {
         prepareAnimatedArtwork(for: track)
     }
 
-    /// 二改：把 Lyra 已匹配/缓存的 Apple Music 动态封面视频提供给系统，
-    /// iOS 26 锁屏点开封面后以全屏动态封面呈现（3:4 竖版视频）。
+    /// 二改：iOS 26 锁屏全屏封面。无论是否有动态封面，都给系统提供一份
+    /// 3:4 的 `MPMediaItemAnimatedArtwork`（静态封面裁成 3:4 作预览图），
+    /// 这样锁屏上点封面即可进入系统全屏封面；匹配到动态封面后换成动态视频。
     private func prepareAnimatedArtwork(for track: Track?) {
         motionTask?.cancel()
         motionTask = nil
@@ -195,52 +196,102 @@ final class NowPlayingManager {
         if #available(iOS 26.0, *) {
             info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        }
-        guard #available(iOS 26.0, *), let track, SettingsManager.shared.motionCoverEnabled else { return }
-        let trackID = track.id
-        if let cached = MotionCoverStore.shared.cached(for: track) {
-            applyAnimatedArtwork(videoURL: cached, trackID: trackID)
-            return
-        }
-        motionTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            guard let url = await MotionCoverStore.shared.video(for: track) else { return }
-            guard !Task.isCancelled, self.player?.currentTrack?.id == trackID else { return }
-            self.applyAnimatedArtwork(videoURL: url, trackID: trackID)
+            guard let track else { return }
+
+            if SettingsManager.shared.motionCoverEnabled,
+               let cached = MotionCoverStore.shared.cached(for: track) {
+                applyAnimatedArtwork(track: track, videoURL: cached)
+                return
+            }
+            // 静态封面：即使没有动态封面也给系统一份 3:4 预览图，供锁屏全屏展示。
+            if let pic = track.album.picUrl, !pic.isEmpty {
+                applyAnimatedArtwork(track: track, videoURL: nil)
+            }
+            guard SettingsManager.shared.motionCoverEnabled else { return }
+            let trackID = track.id
+            motionTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let url = await MotionCoverStore.shared.video(for: track) else { return }
+                guard !Task.isCancelled, self.player?.currentTrack?.id == trackID else { return }
+                self.applyAnimatedArtwork(track: track, videoURL: url)
+            }
         }
         #endif
     }
 
     #if os(iOS) && compiler(>=6.2)
     @available(iOS 26.0, *)
-    private func applyAnimatedArtwork(videoURL: URL, trackID: Int) {
-        guard player?.currentTrack?.id == trackID else { return }
-        guard FileManager.default.fileExists(atPath: videoURL.path) else { return }
+    private func applyAnimatedArtwork(track: Track, videoURL: URL?) {
+        if let current = player?.currentTrack, current.id != track.id { return }
         guard MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) else { return }
-        let artworkID = "lyra.motion." + videoURL.deletingPathExtension().lastPathComponent
+        let videoURL = videoURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let picURL: URL? = track.album.picUrl.flatMap { raw in
+            guard !raw.isEmpty else { return nil }
+            return raw.resizedImageURL(1024) ?? URL(string: raw)
+        }
+        guard videoURL != nil || picURL != nil else { return }
+
+        let artworkID: String
+        if let videoURL {
+            artworkID = "lyra.motion." + videoURL.deletingPathExtension().lastPathComponent
+        } else {
+            artworkID = "lyra.static." + String(track.id)
+        }
+
         let artwork = MPMediaItemAnimatedArtwork(
             artworkID: artworkID,
             previewImageRequestHandler: { requestedSize in
-                await Self.previewFrame(of: videoURL, matching: requestedSize)
+                if let videoURL {
+                    return await Self.previewFrame(of: videoURL, matching: requestedSize)
+                }
+                guard let picURL else { return nil }
+                return await Self.staticPreviewFrame(of: picURL, matching: requestedSize)
             },
             videoAssetFileURLRequestHandler: { _ in
-                FileManager.default.fileExists(atPath: videoURL.path) ? videoURL : nil
+                guard let videoURL else { return nil }
+                return FileManager.default.fileExists(atPath: videoURL.path) ? videoURL : nil
             }
         )
         info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = artwork
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        RunLog.info(.playback, "已启用锁屏全屏动态封面（3:4）: \(videoURL.lastPathComponent)")
+        RunLog.info(.playback, videoURL == nil
+            ? "已启用锁屏全屏封面（静态 3:4）: \(track.name)"
+            : "已启用锁屏全屏动态封面（3:4）: \(videoURL!.lastPathComponent)")
     }
 
-    /// 预览图必须与 3:4 视频同比例，否则系统会忽略动态封面退回静态图。
+    private static func threeFourSize(_ requested: CGSize) -> CGSize {
+        if requested.width > 0, requested.height > 0 {
+            return CGSize(width: max(1, (requested.height * 0.75).rounded()), height: requested.height)
+        }
+        return CGSize(width: 600, height: 800)
+    }
+
+    /// 动态封面的首帧（3:4）。
     private static func previewFrame(of url: URL, matching size: CGSize) async -> UIImage? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
-        if size.width > 0, size.height > 0 {
-            generator.maximumSize = size
-        }
+        generator.maximumSize = threeFourSize(size)
         guard let result = try? await generator.image(at: .zero) else { return nil }
         return UIImage(cgImage: result.image)
+    }
+
+    /// 静态封面裁成 3:4（预览图比例不对时系统会忽略并退回普通方形封面）。
+    @MainActor
+    private static func staticPreviewFrame(of url: URL, matching size: CGSize) async -> UIImage? {
+        guard let image = await ImageCache.shared.image(for: url) else { return nil }
+        let target = threeFourSize(size)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            let source = image.size
+            guard source.width > 0, source.height > 0 else { return }
+            let scale = max(target.width / source.width, target.height / source.height)
+            let drawSize = CGSize(width: source.width * scale, height: source.height * scale)
+            let origin = CGPoint(x: (target.width - drawSize.width) / 2,
+                                 y: (target.height - drawSize.height) / 2)
+            image.draw(in: CGRect(origin: origin, size: drawSize))
+        }
     }
     #endif
 
