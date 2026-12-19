@@ -254,7 +254,8 @@ public final class LyraLiveActivityController {
 
         let now = Date()
         let state = makeState(player: player, track: track, now: now)
-        let stateKey = "\(track.id)|\(state.title)|\(state.subtitle)|\(state.isPlaying)|\(state.isLoved)|\(state.lyricBase)|\(state.lyricTexts.joined(separator: "\u{1F}))|\(state.artworkBase64?.count ?? 0)"
+        let lyricJoined = state.lyricTexts.joined(separator: "|")
+        let stateKey = "\(track.id)|\(state.title)|\(state.subtitle)|\(state.isPlaying)|\(state.isLoved)|\(state.lyricBase)|\(lyricJoined)|\(state.artworkBase64?.count ?? 0)"
         let meaningfulChange = stateKey != lastStateKey
         // 前台每秒刷新一次声纹；锁屏/后台仅在歌曲、播放状态或歌词行变化时立即刷新，
         // 不持续高频占用 ActivityKit 预算。

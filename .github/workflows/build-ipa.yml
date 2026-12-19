@@ -49,8 +49,8 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(awk -F' = ' '/^MARKETING_VERSION/ {print $2; exit}' "Sources/iOS&iPadOS/Config/Shared.xcconfig" | tr -d '\r')
-          # 构建号从新版第一版（run 46）开始为 0，逐次递增。
-          FIRST_BUILD_RUN=46
+          # 构建号从新版第一版（run 47）开始为 0，逐次递增。
+          FIRST_BUILD_RUN=47
           BUILD_NUM=$((GITHUB_RUN_NUMBER - FIRST_BUILD_RUN))
           if [ "$BUILD_NUM" -lt 0 ]; then BUILD_NUM=0; fi
           test -n "$VERSION" || { echo "读不到 MARKETING_VERSION" >&2; exit 1; }
