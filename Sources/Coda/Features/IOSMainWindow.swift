@@ -1163,11 +1163,11 @@ public struct IOSMainWindow: View {
 
             if !isPhoneLandscape {
                 if settings.bottomBarStyle == .safari {
-                    // 二改：恢复 1.3.2 的底栏位置（安全区上方 28pt，距屏幕底约 62pt），
+                    // 二改：Safari 底栏贴近安全区底边（距屏幕底约 34pt，不再额外加 28pt），
                     // 留在父视图边界内，按钮正常响应点击。
                     SafariTabBar(selection: tabSelection, onReselect: popToRoot)
                         .padding(.horizontal, 27)
-                        .padding(.bottom, 28)
+                        .padding(.bottom, 0)
                         .frame(maxWidth: .infinity)
                 } else {
                     GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)

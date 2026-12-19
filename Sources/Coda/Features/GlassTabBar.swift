@@ -235,6 +235,7 @@ struct IOSMiniPlayerBar: View {
     }
 
     @EnvironmentObject private var player: PlayerService
+    @State private var lyricIndex: Int?
     let presentation: Presentation
     /// Marks the bar as the Now Playing zoom source (bars that draw their own glass).
     var transitionNamespace: Namespace.ID? = nil
@@ -244,6 +245,7 @@ struct IOSMiniPlayerBar: View {
     var body: some View {
         playerBarSurface
             .simultaneousGesture(expandGesture)
+            .onReceive(player.lyricsCursor.$activeIndex) { lyricIndex = $0 }
     }
 
     @ViewBuilder
@@ -305,14 +307,14 @@ struct IOSMiniPlayerBar: View {
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(player.currentTrack?.name ?? String(localized: "未在播放"))
+                Text(barTitle)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(ink ?? .primary)
                     .lineLimit(1)
 
                 // The compact inline accessory has room for the title only.
                 if !presentation.isInline {
-                    Text(player.currentTrack?.artistNames ?? "Coda")
+                    Text(barSubtitle)
                         .font(.caption)
                         .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
                         .lineLimit(1)
@@ -326,6 +328,37 @@ struct IOSMiniPlayerBar: View {
 
     private var artworkSize: CGFloat {
         presentation.isInline ? 30 : 40
+    }
+
+    /// 二改：底栏显示当前歌词（主行），副行显示歌名 · 歌手。
+    private var barTitle: String {
+        guard let lyric = currentLyric else {
+            return player.currentTrack?.name ?? String(localized: "未在播放")
+        }
+        return lyric
+    }
+
+    private var barSubtitle: String {
+        guard let track = player.currentTrack else { return "Coda" }
+        if currentLyric != nil {
+            let parts = [track.name, track.artistNames].filter { !$0.isEmpty }
+            return parts.isEmpty ? "Coda" : parts.joined(separator: " · ")
+        }
+        return track.artistNames.isEmpty ? "Coda" : track.artistNames
+    }
+
+    private var currentLyric: String? {
+        guard let lyrics = player.lyrics else { return nil }
+        let lines = lyrics.synchronizedLines
+        guard let rawIndex = lyricIndex ?? player.lyricsCursor.activeIndex,
+              lines.indices.contains(rawIndex) else { return nil }
+        var cursor = rawIndex
+        while cursor >= 0 {
+            let text = lines[cursor].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+            cursor -= 1
+        }
+        return nil
     }
 
     /// 36pt hit area with a `.title3`-sized (20pt) symbol.

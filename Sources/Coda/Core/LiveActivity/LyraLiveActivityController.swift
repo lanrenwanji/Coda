@@ -38,7 +38,8 @@ public final class LyraLiveActivityController {
         guard !started else { return }
         started = true
         registerDarwinObservers()
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+        // 二改：0.2 秒轮询，实时活动按系统允许的最快节奏刷新（歌词/声纹/进度）。
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -232,7 +233,7 @@ public final class LyraLiveActivityController {
         let player = PlayerService.shared
         guard let track = player.currentTrack else {
             idleTicks += 1
-            if idleTicks >= 6 {
+            if idleTicks >= 15 {
                 endActivityIfNeeded()
             }
             return
@@ -246,8 +247,8 @@ public final class LyraLiveActivityController {
 
         let now = Date()
         let elapsed = max(0, player.progress)
-        // 后台更新有频率限制：播放中 1 秒一次足够，避免被系统节流丢更新。
-        let interval: TimeInterval = player.isPlaying ? 1.0 : 3.0
+        // 二改：实时活动刷新频率拉到最快（0.2 秒，系统会按预算自行合并）。
+        let interval: TimeInterval = 0.2
         guard now.timeIntervalSince(lastPush) >= interval else { return }
         lastPush = now
 

@@ -14,6 +14,7 @@ struct SafariTabBar: View {
 
     @State private var dragTranslation: CGSize = .zero
     @State private var didTriggerHaptic = false
+    @State private var lyricIndex: Int?
 
     private let circleSize: CGFloat = 49
     private let barHeight: CGFloat = 49
@@ -43,6 +44,7 @@ struct SafariTabBar: View {
             circleButton(tab: trailingTab)
         }
         .frame(height: barHeight)
+        .onReceive(player.lyricsCursor.$activeIndex) { lyricIndex = $0 }
     }
 
     // MARK: - 左右圆形按钮
@@ -96,8 +98,31 @@ struct SafariTabBar: View {
         player.currentTrack?.name ?? String(localized: "未在播放")
     }
 
-    private var subtitle: String {
+    /// 二改：参考 CodaTweak 插件，底栏胶囊主行显示当前歌词，副行显示「歌名 · 歌手」。
+    private var currentLyric: String? {
+        guard let lyrics = player.lyrics else { return nil }
+        let lines = lyrics.synchronizedLines
+        guard let rawIndex = lyricIndex ?? player.lyricsCursor.activeIndex,
+              lines.indices.contains(rawIndex) else { return nil }
+        var cursor = rawIndex
+        while cursor >= 0 {
+            let text = lines[cursor].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+            cursor -= 1
+        }
+        return nil
+    }
+
+    private var barTitle: String {
+        currentLyric ?? title
+    }
+
+    private var barSubtitle: String {
         guard let track = player.currentTrack else { return "Lyra" }
+        if currentLyric != nil {
+            let parts = [track.name, track.artistNames].filter { !$0.isEmpty }
+            return parts.isEmpty ? "Lyra" : parts.joined(separator: " · ")
+        }
         let parts = [track.artistNames, track.album.name].filter { !$0.isEmpty }
         return parts.isEmpty ? "Lyra" : parts.joined(separator: " · ")
     }
@@ -119,15 +144,15 @@ struct SafariTabBar: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 1) {
-                        SafariMarqueeText(text: title, fontSize: 13, weight: .semibold, color: .primary)
-                        SafariMarqueeText(text: subtitle, fontSize: 10, weight: .regular, color: .secondary)
+                        SafariMarqueeText(text: barTitle, fontSize: 13, weight: .semibold, color: .primary)
+                        SafariMarqueeText(text: barSubtitle, fontSize: 10, weight: .regular, color: .secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(player.currentTrack == nil ? "未在播放" : "\(title)，\(subtitle)")
+            .accessibilityLabel(player.currentTrack == nil ? "未在播放" : "\(barTitle)，\(barSubtitle)")
             .accessibilityHint("打开正在播放")
 
             Button {

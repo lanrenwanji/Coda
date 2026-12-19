@@ -21,8 +21,8 @@ struct LyraLiveActivityWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    LyraArtwork(base64: context.state.artworkBase64, size: 48, radius: 12)
-                        .padding(.leading, 4)
+                    LyraArtwork(base64: context.state.artworkBase64, size: 64, radius: 32)
+                        .padding(.leading, 2)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Button(intent: LyraLiveFavoriteIntent()) {
@@ -57,16 +57,17 @@ struct LyraLiveActivityWidget: Widget {
                     .padding(.top, 2)
                 }
             } compactLeading: {
-                LyraArtwork(base64: context.state.artworkBase64, size: 22, radius: 6)
+                // 二改：灵动岛紧凑区高度 36.67pt，封面用最大圆形（36pt）。
+                LyraArtwork(base64: context.state.artworkBase64, size: 36, radius: 18)
             } compactTrailing: {
                 LyraEqualizer(
                     levels: context.state.waveLevels,
                     phase: context.state.wavePhase,
                     isPlaying: context.state.isPlaying
                 )
-                .frame(width: 22, height: 16)
+                .frame(width: 28, height: 20)
             } minimal: {
-                LyraArtwork(base64: context.state.artworkBase64, size: 22, radius: 6)
+                LyraArtwork(base64: context.state.artworkBase64, size: 36, radius: 18)
             }
             .widgetURL(URL(string: "lyra://open"))
             .keylineTint(Color.pink)
@@ -315,7 +316,7 @@ struct LyraArtwork: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .clipShape(Circle())
     }
 }
 
