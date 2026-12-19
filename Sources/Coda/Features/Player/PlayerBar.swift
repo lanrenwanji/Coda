@@ -839,7 +839,8 @@ struct LikeButton: View {
 /// Reuse the detail player's rail, time layout and seek handling on the dock.
 struct ScrubberLane: View {
     var body: some View {
-        NowPlayingScrubber(showsRemainingTime: true, tint: .primary, showsQualityControl: false, alignsWithTrackSummary: true)
+        NowPlayingScrubber(showsRemainingTime: true, tint: .primary, showsQualityControl: false,
+                           alignsWithTrackSummary: true, showsProgressDecoration: false)
             .frame(maxWidth: 460)
     }
 }

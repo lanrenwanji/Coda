@@ -1,1 +1,1 @@
-2026-12-20 beta14 lyric-performance lockscreen-hires shortcuts-dedupe
+2026-12-20 beta15 progress-bar-styles cover-lyrics-switch bottom-controls

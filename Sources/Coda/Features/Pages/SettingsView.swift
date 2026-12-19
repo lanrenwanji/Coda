@@ -9,6 +9,7 @@ enum SettingsPage: Hashable {
     case shortcuts
     #endif
     case autoMix
+    case progressStyle
     case customSources
     case plugins
     case storage
@@ -49,6 +50,7 @@ struct SettingsView: View {
                 SettingsPageLink(page: .general, title: "通用", systemImage: "gearshape")
                 #endif
                 AutoMixSettingsLink()
+                ProgressStyleSettingsLink()
             }
 
             Section {
@@ -85,6 +87,7 @@ struct SettingsPageView: View {
         case .shortcuts: ShortcutSettingsView()
         #endif
         case .autoMix: AutoMixSettingsPage()
+        case .progressStyle: ProgressStyleSettingsPage()
         case .customSources: CustomSourcesSettingsPage()
         case .plugins: PluginsView()
         case .storage: StorageSettingsPage()
@@ -130,6 +133,73 @@ private struct AutoMixSettingsLink: View {
         SettingsPageLink(page: .autoMix, title: "AutoMix", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
             Text(settings.automixEnabled ? "已开启" : "已关闭")
         }
+    }
+}
+
+private struct ProgressStyleSettingsLink: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        SettingsPageLink(page: .progressStyle, title: "进度条装扮", systemImage: "waveform.path") {
+            Text(settings.progressBarStyle.displayName)
+        }
+    }
+}
+
+private struct ProgressStyleSettingsPage: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        SettingsPageForm {
+            Section {
+                ForEach(LyraProgressBarStyle.allCases) { style in
+                    Button {
+                        settings.progressBarStyle = style
+                    } label: {
+                        HStack(spacing: 10) {
+                            LyraProgressStylePreview(style: style)
+                                .frame(width: 124, height: 46)
+                                .padding(.horizontal, 8)
+                                .background {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(LinearGradient(
+                                            colors: [Color(red: 0.37, green: 0.08, blue: 0.11),
+                                                     Color(red: 0.20, green: 0.05, blue: 0.09)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(style.displayName)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                Text(style.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: settings.progressBarStyle == style
+                                  ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(settings.progressBarStyle == style
+                                                 ? Color.accentColor : Color.secondary.opacity(0.35))
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(style.displayName)
+                    .accessibilityValue(style.detail)
+                    .accessibilityAddTraits(settings.progressBarStyle == style ? [.isSelected] : [])
+                }
+            } header: {
+                Text("进度条装扮")
+            } footer: {
+                Text("仅作用于播放页的播放进度条，实时跟随音乐频谱；选择「无」恢复简洁样式。")
+            }
+        }
+        .settingsPageTitle("进度条装扮")
     }
 }
 

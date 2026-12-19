@@ -241,6 +241,34 @@ enum LyraBottomBarStyle: String, CaseIterable, Identifiable {
     }
 }
 
+/// 二改：播放页进度条装扮，对应 QQ 音乐「进度条装扮」的四种状态。
+enum LyraProgressBarStyle: String, CaseIterable, Identifiable {
+    case none
+    case beatSteps
+    case breathingWave
+    case flowingMelody
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "无"
+        case .beatSteps: return "动感音阶"
+        case .breathingWave: return "呼吸音浪"
+        case .flowingMelody: return "灵动旋律"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .none: return "简洁的经典进度条"
+        case .beatSteps: return "频谱随节拍跃动，看见音乐的起伏"
+        case .breathingWave: return "音浪层层铺展，随旋律起伏"
+        case .flowingMelody: return "频谱线条随旋律起伏，交错流转"
+        }
+    }
+}
+
 @MainActor
 final class SettingsManager: ObservableObject {
     static let shared = SettingsManager()
@@ -270,6 +298,7 @@ final class SettingsManager: ObservableObject {
         static let desktopLyrics = "settings.showDesktopLyrics"
         static let lyraBottomBarStyle = "settings.lyraBottomBarStyle"
         static let lyraLyricStyle = "settings.lyraLyricStyle"
+        static let lyraProgressBarStyle = "settings.lyraProgressBarStyle"
         static let lyraQQDefault = "settings.lyraQQDefault"
         static let liveActivityEnabled = "settings.liveActivityEnabled"
         static let liveActivityLockScreenEnabled = "settings.liveActivityLockScreenEnabled"
@@ -499,6 +528,11 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("歌词样式", oldValue.rawValue, lyricStyle.rawValue); UserDefaults.standard.set(lyricStyle.rawValue, forKey: Keys.lyraLyricStyle) }
     }
 
+    /// 二改：播放页进度条装扮，默认关闭（简洁进度条）。
+    @Published var progressBarStyle: LyraProgressBarStyle {
+        didSet { RunLog.setting("进度条装扮", oldValue.rawValue, progressBarStyle.rawValue); UserDefaults.standard.set(progressBarStyle.rawValue, forKey: Keys.lyraProgressBarStyle) }
+    }
+
     /// 锁屏 / 灵动岛实时活动总开关。
     @Published var liveActivityEnabled: Bool {
         didSet {
@@ -646,6 +680,7 @@ final class SettingsManager: ObservableObject {
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         bottomBarStyle = defaults.string(forKey: Keys.lyraBottomBarStyle).flatMap(LyraBottomBarStyle.init) ?? .original
+        progressBarStyle = defaults.string(forKey: Keys.lyraProgressBarStyle).flatMap(LyraProgressBarStyle.init) ?? .none
         let storedLyricStyle = defaults.string(forKey: Keys.lyraLyricStyle)
         if let parsed = storedLyricStyle.flatMap(LyraLyricStyle.init) {
             // 浅色轻盈已合并到统一的「轻盈」。
