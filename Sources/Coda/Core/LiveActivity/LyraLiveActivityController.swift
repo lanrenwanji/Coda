@@ -20,6 +20,7 @@ public final class LyraLiveActivityController {
     private var started = false
     private var idleTicks = 0
     private var lastPush: Date = .distantPast
+    private var lastStateKey: String = ""
 
     private var artworkTrackID: Int?
     private var artworkBase64: String?
@@ -38,8 +39,9 @@ public final class LyraLiveActivityController {
         guard !started else { return }
         started = true
         registerDarwinObservers()
-        // 二改：0.2 秒轮询，实时活动按系统允许的最快节奏刷新（歌词/声纹/进度）。
-        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+        // 二改：0.25 秒检测歌词行变化，后台只在换行时立即更新，
+        // 避免 0.2 秒高频 update 触发 ActivityKit 节流导致歌词不刷新。
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -58,7 +60,7 @@ public final class LyraLiveActivityController {
             .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor in
-                    self?.lastPush = .distantPast
+                    self?.forceNextUpdate()
                     self?.tick()
                     self?.scheduleFollowUpTicks()
                 }
@@ -69,7 +71,7 @@ public final class LyraLiveActivityController {
             .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor in
-                    self?.lastPush = .distantPast
+                    self?.forceNextUpdate()
                     self?.tick()
                 }
             }
@@ -80,7 +82,7 @@ public final class LyraLiveActivityController {
             .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor in
-                    self?.lastPush = .distantPast
+                    self?.forceNextUpdate()
                     self?.tick()
                 }
             }
@@ -90,7 +92,7 @@ public final class LyraLiveActivityController {
             .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor in
-                    self?.lastPush = .distantPast
+                    self?.forceNextUpdate()
                     self?.tick()
                 }
             }
@@ -105,7 +107,7 @@ public final class LyraLiveActivityController {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard let self else { return }
-                self.lastPush = .distantPast
+                self.forceNextUpdate()
                 self.tick()
             }
         }
@@ -191,7 +193,7 @@ public final class LyraLiveActivityController {
         default:
             return
         }
-        lastPush = .distantPast
+        forceNextUpdate()
         tick()
         scheduleFollowUpTicks()
     }
@@ -201,12 +203,17 @@ public final class LyraLiveActivityController {
         Task { @MainActor in
             await AccountStore.shared.toggleLike(trackID: track.id)
             NowPlayingManager.shared.refreshLikeState()
-            self.lastPush = .distantPast
+            self.forceNextUpdate()
             self.tick()
         }
     }
 
     // MARK: - Activity updates
+
+    private func forceNextUpdate() {
+        lastPush = .distantPast
+        lastStateKey = ""
+    }
 
     private func tick() {
         guard SettingsManager.shared.liveActivityEnabled else {
@@ -246,13 +253,16 @@ public final class LyraLiveActivityController {
         prepareArtwork(for: track)
 
         let now = Date()
-        let elapsed = max(0, player.progress)
-        // 二改：实时活动刷新频率拉到最快（0.2 秒，系统会按预算自行合并）。
-        let interval: TimeInterval = 0.2
-        guard now.timeIntervalSince(lastPush) >= interval else { return }
-        lastPush = now
-
         let state = makeState(player: player, track: track, now: now)
+        let stateKey = "\(track.id)|\(state.title)|\(state.subtitle)|\(state.isPlaying)|\(state.isLoved)|\(state.lyricBase)|\(state.lyricTexts.joined(separator: "\u{1F}))|\(state.artworkBase64?.count ?? 0)"
+        let meaningfulChange = stateKey != lastStateKey
+        // 前台每秒刷新一次声纹；锁屏/后台仅在歌曲、播放状态或歌词行变化时立即刷新，
+        // 不持续高频占用 ActivityKit 预算。
+        let foreground = UIApplication.shared.applicationState == .active
+        let interval: TimeInterval = foreground ? 1.0 : 15.0
+        guard meaningfulChange || now.timeIntervalSince(lastPush) >= interval else { return }
+        lastPush = now
+        lastStateKey = stateKey
         let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(20))
 
         if let activity {
@@ -350,15 +360,15 @@ public final class LyraLiveActivityController {
         for (index, line) in lines.enumerated() where line.time <= time + 0.15 {
             active = index
         }
-        // 二改：锁屏卡片显示「上一句 / 当前句 / 下一句」三行歌词，
-        // 只传这 3 行，ContentState 体积仍然很小，不触发实时活动体积上限。
-        let lower = max(0, active - 1)
-        let upper = min(lines.count - 1, active + 1)
-        let texts = (lower...upper).map {
-            lines[$0].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 二改：锁屏卡片固定为「上一句 / 当前句 / 下一句」三行；
+        // 首句/末句用空串占位，保证卡片始终保留三行布局，不因少一行而塌缩。
+        let trim: (Int) -> String = { index in
+            guard index >= 0, index < lines.count else { return "" }
+            return lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard texts.indices.contains(active - lower), !texts[active - lower].isEmpty else { return ([], 0, 0) }
-        return (texts, 0, active - lower)
+        let texts = [trim(active - 1), trim(active), trim(active + 1)]
+        guard !texts[1].isEmpty else { return ([], 0, 0) }
+        return (texts, active, 1)
     }
 
     // MARK: - Artwork
@@ -398,7 +408,7 @@ public final class LyraLiveActivityController {
                 self.artworkCache = [trackID: encoded]
             }
             self.artworkBase64 = encoded
-            self.lastPush = .distantPast
+            self.forceNextUpdate()
             self.tick()
         }
     }

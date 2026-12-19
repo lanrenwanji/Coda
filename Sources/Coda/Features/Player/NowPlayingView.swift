@@ -220,7 +220,7 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func backdrop(size: CGSize) -> some View {
         if isQQLyricPageActive(size: size) {
-            QQLyricBackdrop(light: settings.lyricStyle == .qqLight)
+            QQLyricBackdrop(light: settings.lyricStyle == .qqLight, artworkImage: artworkImage, tint: colors.primary)
                 .transition(.opacity)
         } else {
             #if os(iOS)
@@ -1416,33 +1416,41 @@ struct NowPlayingView: View {
 
 
 /// 二改：QQ 音乐「深色轻盈 / 浅色轻盈」歌词页背景。
+/// 轻盈样式使用专辑封面的重度模糊作为底色：深色压暗、浅色提亮磨砂。
 private struct QQLyricBackdrop: View {
     let light: Bool
+    let artworkImage: PlatformImage?
+    let tint: Color
 
     var body: some View {
         ZStack {
-            if light {
-                LinearGradient(
-                    colors: [Color(red: 0.91, green: 0.97, blue: 1.00),
-                             Color(red: 0.88, green: 0.96, blue: 1.00),
-                             Color(red: 0.82, green: 0.94, blue: 0.99)],
-                    startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [Color(red: 0.72, green: 0.92, blue: 1.00).opacity(0.90), .clear],
-                               center: .topTrailing, startRadius: 10, endRadius: 380)
-                RadialGradient(colors: [Color(red: 0.98, green: 0.995, blue: 1.00).opacity(0.95), .clear],
-                               center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: 330)
+            if let artworkImage {
+                Image(platformImage: artworkImage)
+                    .resizable()
+                    .scaledToFill()
+                    .scaleEffect(1.35)
+                    .blur(radius: 55)
+                    .saturation(light ? 0.72 : 1.12)
             } else {
                 LinearGradient(
-                    colors: [Color(red: 0.05, green: 0.15, blue: 0.24),
-                             Color(red: 0.05, green: 0.20, blue: 0.31),
-                             Color(red: 0.04, green: 0.31, blue: 0.41)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [Color(red: 0.20, green: 0.60, blue: 0.80).opacity(0.40), .clear],
-                               center: .topLeading, startRadius: 20, endRadius: 440)
-                RadialGradient(colors: [Color(red: 0.10, green: 0.48, blue: 0.68).opacity(0.45), .clear],
-                               center: .bottomTrailing, startRadius: 20, endRadius: 480)
+                    colors: light
+                        ? [Color(red: 0.93, green: 0.95, blue: 0.98), Color(red: 0.86, green: 0.90, blue: 0.95)]
+                        : [Color(red: 0.16, green: 0.13, blue: 0.11), Color(red: 0.10, green: 0.08, blue: 0.07)],
+                    startPoint: .top, endPoint: .bottom)
+            }
+            if light {
+                Color.white.opacity(0.76)
+                LinearGradient(
+                    colors: [Color.white.opacity(0.55), Color.white.opacity(0.10), Color.white.opacity(0.42)],
+                    startPoint: .top, endPoint: .bottom)
+            } else {
+                Color.black.opacity(0.56)
+                LinearGradient(
+                    colors: [Color.black.opacity(0.36), Color.black.opacity(0.02), Color.black.opacity(0.42)],
+                    startPoint: .top, endPoint: .bottom)
             }
         }
+        .clipped()
         .ignoresSafeArea()
     }
 }
@@ -1479,8 +1487,8 @@ struct LyricMainText: View {
         // when it activates. The resting ink also keeps one color; brightening
         // it while it fades out would flash the unsung words.
         let ink: Color = qqLight
-            ? Color(red: 0.10, green: 0.28, blue: 0.40)
-            : (qq ? Color(red: 0.80, green: 0.90, blue: 0.97) : .white)
+            ? Color(red: 0.07, green: 0.11, blue: 0.17)
+            : .white
         LyricText(
             line: line, size: size, weight: weight,
             color: ink.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
@@ -1552,7 +1560,7 @@ private struct ActiveKaraokeLyricText: View {
         // playback tick or re-lays out LazyVStack during a karaoke wipe.
         KaraokeLyricLine(
             line: line, words: words, size: size, weight: weight,
-            color: qqLight ? Color(red: 0.10, green: 0.28, blue: 0.40) : .white,
+            color: qqLight ? Color(red: 0.07, green: 0.11, blue: 0.17) : .white,
             aurora: aurora, qq: qq, qqLight: qqLight, qqTint: qqTint, qqEndTime: qqEndTime,
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation

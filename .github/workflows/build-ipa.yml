@@ -49,7 +49,10 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(awk -F' = ' '/^MARKETING_VERSION/ {print $2; exit}' "Sources/iOS&iPadOS/Config/Shared.xcconfig" | tr -d '\r')
-          BUILD_NUM=$((100 + GITHUB_RUN_NUMBER))
+          # 构建号从新版第一版（run 46）开始为 0，逐次递增。
+          FIRST_BUILD_RUN=46
+          BUILD_NUM=$((GITHUB_RUN_NUMBER - FIRST_BUILD_RUN))
+          if [ "$BUILD_NUM" -lt 0 ]; then BUILD_NUM=0; fi
           test -n "$VERSION" || { echo "读不到 MARKETING_VERSION" >&2; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$BUILD_NUM" >> "$GITHUB_ENV"
@@ -94,7 +97,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ipa-${{ github.run_number }}
+          name: ipa-${{ env.VERSION }}-${{ env.BUILD_NUMBER }}
           path: dist/*.ipa
           retention-days: 30
 
@@ -103,7 +106,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="build-${{ github.run_number }}"
+          TAG="v${VERSION}-b${BUILD_NUMBER}"
           gh release create "$TAG" dist/*.ipa \
             --title "Lyra $VERSION ($BUILD_NUMBER)" \
             --notes "由 GitHub Actions 自动编译的未签名 IPA，需自行签名后安装。本版新增原生锁屏 / 灵动岛实时活动（全屏封面、动态封面、锁屏歌词、播放控制），以及底栏样式切换（原始版本 / 滚动收缩 / Safari 风格）。"

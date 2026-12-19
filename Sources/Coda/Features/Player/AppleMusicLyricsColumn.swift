@@ -852,24 +852,23 @@ private struct AppleMusicLyricRow: View, Equatable {
         if isBrowsing || contrast == .increased { return 0.72 }
         if qq {
             let d = abs(distance)
-            if d <= 1 { return distance < 0 ? 0.50 : 0.44 }
-            return max(0.14, 0.38 - Double(d - 1) * 0.055)
+            if d <= 1 { return distance < 0 ? 0.46 : 0.40 }
+            return max(0.10, 0.32 - Double(d - 1) * 0.055)
         }
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
     }
 
     /// 二改：QQ 音乐轻盈样式的底色（深色为雾蓝白，浅色为深墨蓝）。
     private var ink: Color {
-        if qqLight { return Color(red: 0.10, green: 0.28, blue: 0.40) }
-        if qq { return Color(red: 0.80, green: 0.90, blue: 0.97) }
+        if qqLight { return Color(red: 0.07, green: 0.11, blue: 0.17) }
         return .white
     }
 
     /// 二改：QQ 音乐风格当前行明显放大，其余行更小。
     private var rowScale: CGFloat {
-        if isActive { return qq ? 1.12 : 1 }
+        if isActive { return qq ? 1.045 : 1 }
         if isBrowsing || isSeekTarget { return 1 }
-        return qq ? 0.90 : 0.98
+        return qq ? 0.955 : 0.98
     }
 
     private var blur: CGFloat {

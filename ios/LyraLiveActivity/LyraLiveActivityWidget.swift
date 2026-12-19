@@ -21,7 +21,7 @@ struct LyraLiveActivityWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    LyraArtwork(base64: context.state.artworkBase64, size: 64, radius: 32)
+                    LyraArtwork(base64: context.state.artworkBase64, size: 52, radius: 26)
                         .padding(.leading, 2)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
@@ -57,8 +57,8 @@ struct LyraLiveActivityWidget: Widget {
                     .padding(.top, 2)
                 }
             } compactLeading: {
-                // 二改：灵动岛紧凑区高度 36.67pt，封面用最大圆形（36pt）。
-                LyraArtwork(base64: context.state.artworkBase64, size: 36, radius: 18)
+                // 二改：灵动岛紧凑区留出胶囊内边距，28pt 圆形可完整显示不被裁切。
+                LyraArtwork(base64: context.state.artworkBase64, size: 28, radius: 14)
             } compactTrailing: {
                 LyraEqualizer(
                     levels: context.state.waveLevels,
@@ -67,7 +67,7 @@ struct LyraLiveActivityWidget: Widget {
                 )
                 .frame(width: 28, height: 20)
             } minimal: {
-                LyraArtwork(base64: context.state.artworkBase64, size: 36, radius: 18)
+                LyraArtwork(base64: context.state.artworkBase64, size: 28, radius: 14)
             }
             .widgetURL(URL(string: "lyra://open"))
             .keylineTint(Color.pink)
@@ -106,12 +106,12 @@ struct LyraLockScreenCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 4) {
             // 顶部：小方形封面 + 歌名 · 歌手 + 声纹
             HStack(spacing: 8) {
-                LyraLockArtwork(base64: state.artworkBase64, size: 24)
+                LyraLockArtwork(base64: state.artworkBase64, size: 20)
                 Text(state.subtitle.isEmpty ? state.title : "\(state.title) · \(state.subtitle)")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
@@ -121,47 +121,43 @@ struct LyraLockScreenCard: View {
                     phase: state.wavePhase,
                     isPlaying: state.isPlaying
                 )
-                .frame(width: 20, height: 16)
+                .frame(width: 18, height: 13)
             }
+            .frame(height: 20)
 
-            // 中下部：居中三行歌词（上一句 / 当前句 / 下一句），与实时活动插件一致
+            // 固定三行歌词（上一句 / 当前句 / 下一句）；缺行用空格占位，避免卡片高度塌缩。
             if let lyric = activeLyric {
-                VStack(spacing: 2) {
-                    if let previous = previousLyric {
-                        Text(previous)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.42))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    }
+                VStack(spacing: 0) {
+                    Text(previousLyric ?? " ")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.42))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                        .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .center)
                     Text(lyric)
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.68)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                    if let next = nextLyric {
-                        Text(next)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.42))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    }
+                        .minimumScaleFactor(0.66)
+                        .frame(maxWidth: .infinity, minHeight: 19, maxHeight: 19, alignment: .center)
+                    Text(nextLyric ?? " ")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.white.opacity(0.42))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                        .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .center)
                 }
                 .multilineTextAlignment(.center)
-                .padding(.top, 2)
-            } else if !state.subtitle.isEmpty {
-                Text(state.subtitle)
-                    .font(.system(size: 13))
+            } else {
+                Text(state.subtitle.isEmpty ? " " : state.subtitle)
+                    .font(.system(size: 12.5))
                     .foregroundStyle(.white.opacity(0.62))
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .frame(maxWidth: .infinity, minHeight: 51, maxHeight: 51, alignment: .center)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity)
     }
 }
@@ -191,7 +187,7 @@ struct LyraLockArtwork: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 }
 
