@@ -7,6 +7,8 @@ struct SyncSettingsSection: View {
     @EnvironmentObject private var fileImporter: FilePicker
     @State private var connectionError: String?
     @State private var confirmsPlugins = false
+    @AppStorage("lyra.folderPickerTipSeen") private var folderPickerTipSeen = false
+    @State private var showingFolderPickerTip = false
 
     private var errorMessage: String? { connectionError ?? sync.errorMessage }
 
@@ -53,6 +55,15 @@ struct SyncSettingsSection: View {
             }
         } header: {
             SettingsPageHeader("iCloud 同步")
+        }
+        .confirmationDialog("选择同步文件夹", isPresented: $showingFolderPickerTip, titleVisibility: .visible) {
+            Button("去选择") {
+                folderPickerTipSeen = true
+                presentDirectoryPicker()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("返回上一层，点文件夹图标上的圆圈勾选（不要点进文件夹），再点右上角「打开」。没看到圆圈时点右上角「···」→「选择」。")
         }
     }
 
@@ -121,9 +132,13 @@ struct SyncSettingsSection: View {
     }
 
     private func pickDirectory() {
-        // 文件夹选择器必须单选：iOS 26 多选模式下无法确认当前进入的文件夹，
-        // 会一直停在空目录界面；这里保持和系统文件夹选择器一致的确认行为。
-        fileImporter.present([.folder], allowsMultipleSelection: false) { result in
+        if folderPickerTipSeen { presentDirectoryPicker() } else { showingFolderPickerTip = true }
+    }
+
+    private func presentDirectoryPicker() {
+        // 文件夹用多选模式才有可勾选的圆圈；在父列表勾选文件夹再点「打开」。
+        // 单选模式只有「打开」，进入目录后点它会直接被系统当成取消。
+        fileImporter.present([.folder], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let directories):
                 guard let directory = directories.first else {

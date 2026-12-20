@@ -10,6 +10,8 @@ struct LocalMusicView: View {
     @State private var filter = ""
     @State private var sort: MusicLibrarySort = .original
     @State private var confirmingRemove: LocalMusicStore.FolderSummary?
+    @AppStorage("lyra.folderPickerTipSeen") private var folderPickerTipSeen = false
+    @State private var showingFolderPickerTip = false
 
     var body: some View {
         let displayed = trackLayout.usesPanel ? sort.tracks(store.tracks, matching: filter) : store.tracks
@@ -78,6 +80,15 @@ struct LocalMusicView: View {
         }
         .filePickerHost(filePicker)
         .task { await store.syncIfNeeded() }
+        .confirmationDialog("选择文件夹", isPresented: $showingFolderPickerTip, titleVisibility: .visible) {
+            Button("去选择") {
+                folderPickerTipSeen = true
+                presentFolderPicker()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("返回上一层，点文件夹图标上的圆圈勾选（不要点进文件夹），再点右上角「打开」。没看到圆圈时点右上角「···」→「选择」。")
+        }
         .alert(item: $confirmingRemove) { folder in
             Alert(
                 title: Text("移除文件夹“\(folder.name)”？"),
@@ -143,9 +154,13 @@ struct LocalMusicView: View {
     }
 
     private func chooseFolders() {
-        // 文件夹选择器必须单选：iOS 26 多选模式下「打开」只确认勾选的行，
-        // 点文件夹只会进入目录，空文件夹会停在「文件夹为空」无法选中。
-        filePicker.present([.folder], allowsMultipleSelection: false) { result in
+        if folderPickerTipSeen { presentFolderPicker() } else { showingFolderPickerTip = true }
+    }
+
+    private func presentFolderPicker() {
+        // 文件夹用多选模式才有可勾选的圆圈；在父列表勾选文件夹再点「打开」。
+        // 单选模式只有「打开」，进入目录后点它会直接被系统当成取消。
+        filePicker.present([.folder], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
                 guard !urls.isEmpty else {

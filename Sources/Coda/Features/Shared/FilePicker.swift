@@ -12,9 +12,11 @@ import UIKit
 /// `fileImporter` on iOS 26+ can leave a script file unselectable, while the
 /// UIKit picker with `.item`, multiple selection (which adds the 打开 button)
 /// and `asCopy` lets any file be picked and read after the picker closes.
-/// Folder picks stay single-selection: iOS 26's multi-select folder picker
-/// only confirms checked rows, so navigating into a folder never lets the user
-/// pick that folder itself.
+/// Folder picks intentionally keep multiple selection enabled: on iOS 26/27
+/// the single-select picker only shows 打开 and pressing it while inside a
+/// folder ends in documentPickerWasCancelled. With multiple selection the
+/// folder icons get visible check circles; tick the folder in its parent list
+/// and press 打开 to return it.
 @MainActor
 final class FilePicker: ObservableObject {
     struct Request {
@@ -24,10 +26,8 @@ final class FilePicker: ObservableObject {
         let allowsMultipleSelection: Bool
         let completion: @MainActor (Result<[URL], Error>) -> Void
 
-        /// iOS 26's folder picker cannot confirm the directory currently open
-        /// when multiple selection is enabled: tapping a folder enters it, and
-        /// the 打开 button only applies to checked rows, leaving an empty leaf
-        /// folder with no way to select it.
+        /// iOS 26/27 only exposes checkable rows (and a working confirm) when
+        /// folder picking runs in multiple-selection mode.
         var picksFolder: Bool { allowedContentTypes.contains(.folder) }
     }
 
@@ -69,14 +69,15 @@ final class FilePicker: ObservableObject {
         }
         let picker: UIDocumentPickerViewController
         if request.picksFolder {
-            // 文件夹必须走不带 asCopy 的目录初始化器：带 asCopy 的构造器
-            // 会把它当成普通“打开文件”选择器，右上角只有“打开”，没有选中文件夹的确认流程。
+            // 文件夹继续用目录专用初始化器；同时强制多选，让系统显示可勾选的圆圈。
+            // 单选界面只有右上角「打开」，在目录内点它会被系统当成取消。
             picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes)
+            picker.allowsMultipleSelection = true
         } else {
             picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes,
                                                     asCopy: request.asCopy)
+            picker.allowsMultipleSelection = request.allowsMultipleSelection
         }
-        picker.allowsMultipleSelection = request.allowsMultipleSelection && !request.picksFolder
         RunLog.info(.storage, "打开文件选择器：类型=\(request.allowedContentTypes.map(\.identifier).joined(separator: ","))，文件夹=\(request.picksFolder)，多选=\(picker.allowsMultipleSelection)")
         let delegate = PickerDelegate { [weak self] urls in
             guard let self else { return }
