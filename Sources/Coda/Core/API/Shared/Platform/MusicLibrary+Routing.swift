@@ -247,7 +247,83 @@ extension MusicLibrary {
 
     static func search(_ keywords: String, type: SearchKind,
                        limit: Int = 30, offset: Int = 0) async throws -> SearchPage {
-        try await capability((any PlatformSearching).self).search(keywords, kind: type, limit: limit, offset: offset)
+        let searching = try await capability((any PlatformSearching).self)
+        let page = try await searching.search(keywords, kind: type, limit: limit, offset: offset)
+        // 二改：模糊搜索。仅在精确关键词第一页没有任何结果时尝试近似关键词，
+        // 已有结果或翻页时完全不改变原有搜索行为。
+        guard offset == 0, !hasSearchResults(page) else { return page }
+        let fuzzyEnabled = await MainActor.run { SettingsManager.shared.fuzzySearchEnabled }
+        guard fuzzyEnabled else { return page }
+        for variant in fuzzyKeywordVariants(for: keywords) {
+            if Task.isCancelled { break }
+            if let result = try? await searching.search(variant, kind: type, limit: limit, offset: 0),
+               hasSearchResults(result) {
+                RunLog.info(.library, "模糊搜索命中备用关键词")
+                return result
+            }
+        }
+        return page
+    }
+
+    private static func hasSearchResults(_ page: SearchPage) -> Bool {
+        page.songs?.isEmpty == false
+            || page.albums?.isEmpty == false
+            || page.artists?.isEmpty == false
+            || page.playlists?.isEmpty == false
+    }
+
+    /// 二改：为模糊搜索生成近似关键词，按命中概率从高到低排列并限制次数。
+    private static func fuzzyKeywordVariants(for keywords: String) -> [String] {
+        let trimmed = keywords.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        var variants: [String] = []
+        func add(_ value: String) {
+            let candidate = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !candidate.isEmpty, candidate != trimmed, !variants.contains(candidate) else { return }
+            variants.append(candidate)
+        }
+
+        // 1. 忽略标点、符号与空格。
+        let punctuation = CharacterSet.whitespacesAndNewlines
+            .union(.punctuationCharacters)
+            .union(.symbols)
+        let compactScalars = trimmed.unicodeScalars.filter { !punctuation.contains($0) }
+        let compact = String(String.UnicodeScalarView(compactScalars))
+        add(compact)
+
+        // 2. 多词查询尝试去空格拼接、取最长词与倒序。
+        let tokens = trimmed.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        if tokens.count > 1 {
+            add(tokens.joined())
+            if let longest = tokens.max(by: { $0.count < $1.count }) { add(longest) }
+            add(tokens.reversed().joined(separator: " "))
+        }
+
+        // 3. 中文同音错字：转成无声调拼音，再尝试拼音首字母。
+        let containsCJK = compact.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+        if containsCJK {
+            let latin = compact.applyingTransform(.toLatin, reverse: false)?
+                .applyingTransform(.stripDiacritics, reverse: false) ?? ""
+            let syllables = latin.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+            let fullPinyin = syllables.joined().lowercased()
+            if !fullPinyin.isEmpty, fullPinyin != compact { add(fullPinyin) }
+            if syllables.count > 1 {
+                let initials = syllables.compactMap(\.first).map { String($0) }.joined().lowercased()
+                if initials.count >= 2 { add(initials) }
+            }
+        }
+
+        // 4. 少量多字/漏字：尝试删去一个字。
+        let chars = Array(compact)
+        if chars.count >= 3, chars.count <= 12 {
+            let indexes = [chars.count - 1, 0, chars.count / 2]
+            for index in indexes {
+                var copy = chars
+                copy.remove(at: index)
+                add(String(copy))
+            }
+        }
+        return Array(variants.prefix(8))
     }
 
     // MARK: - Cloud drive

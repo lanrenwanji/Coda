@@ -270,6 +270,13 @@ private struct GeneralSettingsPage: View {
             }
             lyricStyleSection
             Section {
+                Toggle("搜索模糊搜索", isOn: $settings.fuzzySearchEnabled)
+            } header: {
+                Text("搜索")
+            } footer: {
+                Text("精确关键词没有结果时，自动尝试忽略标点空格、拼音或少量错别字等近似关键词再搜索；关闭后只按原词搜索。")
+            }
+            Section {
                 Toggle("桌面歌词", isOn: $settings.showDesktopLyrics)
                 if settings.showDesktopLyrics {
                     Toggle("桌面歌词水平居中", isOn: $settings.desktopLyricsCentered)
@@ -312,6 +319,11 @@ private struct GeneralSettingsPage: View {
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     toggle("摇一摇切换横竖屏", detail: "开启系统竖排方向锁定时也可切换", isOn: $settings.shakeToRotate)
                 }
+            }
+            Section {
+                toggle("搜索模糊搜索", detail: "精确关键词没有结果时，自动尝试忽略标点空格、拼音或少量错别字等近似关键词再搜索；关闭后只按原词搜索", isOn: $settings.fuzzySearchEnabled)
+            } header: {
+                Text("搜索")
             }
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {

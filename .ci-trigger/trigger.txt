@@ -1,1 +1,1 @@
-2026-12-20 beta47 static-lockscreen-artwork-first
+2026-12-20 beta48 fuzzy-search-toggle

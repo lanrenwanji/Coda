@@ -317,6 +317,7 @@ final class SettingsManager: ObservableObject {
         static let mixWithOtherApps = "settings.mixWithOtherApps"
         static let shakeToRotate = "settings.shakeToRotate"
         #endif
+        static let fuzzySearchEnabled = "settings.fuzzySearchEnabled"
         static let desktopLyricsCentered = "settings.desktopLyricsCentered"
         static let wideCoverFlowEnabled = "settings.wideCoverFlowEnabled"
         static let mainWindowAmbientBackground = "settings.showMainWindowAmbientBackground"
@@ -606,6 +607,12 @@ final class SettingsManager: ObservableObject {
     }
     #endif
 
+    /// 二改：搜索模糊搜索开关。开启后，精确关键词没有结果时会自动尝试
+    /// 忽略标点空格、拼音及少量错别字等近似关键词；关闭时只按原词搜索。
+    @Published var fuzzySearchEnabled: Bool {
+        didSet { RunLog.setting("搜索模糊搜索", oldValue, fuzzySearchEnabled); UserDefaults.standard.set(fuzzySearchEnabled, forKey: Keys.fuzzySearchEnabled) }
+    }
+
     /// Lock the desktop-lyrics capsule to the horizontal centre of the screen
     /// instead of the free-drag position (#48).
     @Published var desktopLyricsCentered: Bool {
@@ -711,6 +718,7 @@ final class SettingsManager: ObservableObject {
         motionCoverLowDataEnabled = defaults.bool(forKey: Keys.motionCoverLowData)
         shakeToRotate = defaults.bool(forKey: Keys.shakeToRotate)
         #endif
+        fuzzySearchEnabled = defaults.object(forKey: Keys.fuzzySearchEnabled) as? Bool ?? true
         desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false
         wideCoverFlowEnabled = defaults.object(forKey: Keys.wideCoverFlowEnabled) as? Bool ?? true
         defaults.set(false, forKey: Keys.mainWindowAmbientBackground)

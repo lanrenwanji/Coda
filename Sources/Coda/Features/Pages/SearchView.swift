@@ -624,6 +624,7 @@ private struct SearchResultsView: View {
     let source: SearchKindRoute.Source
     private var phoneLayout = PhonePageLayout()
     @ObservedObject private var aggregate: AggregateSearch
+    @EnvironmentObject private var settings: SettingsManager
     @Environment(\.openDestination) private var openDestination
 
     init(model: SearchViewModel, query: String, merged: SearchSession?, providers: [MusicProvider],
@@ -642,6 +643,7 @@ private struct SearchResultsView: View {
         let tab: SearchViewModel.Tab
         let query: String
         let providers: [MusicProvider]
+        let fuzzySearch: Bool
     }
 
     /// Nothing is known yet: typing and the request itself both show the skeleton.
@@ -674,11 +676,17 @@ private struct SearchResultsView: View {
         .environment(\.showsTrackPlatformMarks, false)
         .contentCrossfade(on: model.tab)
         .loadingCrossfade(isPending)
-        .task(id: LoadKey(tab: model.tab, query: query, providers: merged == nil ? [] : providers)) {
+        .task(id: LoadKey(tab: model.tab, query: query, providers: merged == nil ? [] : providers,
+                          fuzzySearch: settings.fuzzySearchEnabled)) {
             if !model.loadedTabs.contains(model.tab) {
                 do { try await Task.sleep(nanoseconds: 400_000_000) } catch { return }
             }
             await model.load(tab: model.tab)
+        }
+        .onChange(of: settings.fuzzySearchEnabled) { _ in
+            // 二改：切换模糊搜索开关后，当前搜索结果立即按新策略重查。
+            model.reset()
+            merged?.retryMerged()
         }
     }
 
