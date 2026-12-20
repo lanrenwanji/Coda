@@ -6,12 +6,19 @@ import SwiftUI
 struct MotionCover: Equatable {
     let url: URL
     let base: Color
+    /// 二改 beta31：首帧静态图，用作动态封面的虚化背景，避免双视频播放器互相抢占。
+    let preview: UIImage?
+
+    static func == (lhs: MotionCover, rhs: MotionCover) -> Bool {
+        lhs.url == rhs.url
+    }
 
     /// The video's bottom edge, darkened until white text reads on it.
     static func load(_ url: URL) async -> MotionCover? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.maximumSize = CGSize(width: 240, height: 320)
         guard let frame = try? await generator.image(at: .zero).image else { return nil }
+        let preview = UIImage(cgImage: frame)
         let strip = CGRect(x: 0, y: frame.height * 9 / 10, width: frame.width, height: max(1, frame.height / 10))
         var pixel = [UInt8](repeating: 0, count: 4)
         guard let edge = frame.cropping(to: strip),
@@ -20,7 +27,7 @@ struct MotionCover: Equatable {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.interpolationQuality = .medium
         context.draw(edge, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return MotionCover(url: url, base: readable(pixel.prefix(3).map { Double($0) / 255 }))
+        return MotionCover(url: url, base: readable(pixel.prefix(3).map { Double($0) / 255 }), preview: preview)
     }
 
     /// Scales the colour down to a relative luminance of 0.16, where white
@@ -83,6 +90,8 @@ final class MotionCoverModel: ObservableObject {
 /// 二改 beta25：动态全屏封面与静态一致——整屏虚化视频作氛围背景，
 /// 前景是完整的 1:1 方形清晰视频，空余区域全部由虚化背景填充。
 /// 二改 beta27：前景上下边缘使用与静态封面相同的羽化过渡。
+/// 二改 beta30：前景占满 5:6 画幅区域。
+/// 二改 beta31：只保留一个动态视频播放器，背景改用首帧静态虚化，修复动态封面不动。
 struct NowPlayingMotionCover: View {
     let cover: MotionCover
     let playing: Bool
@@ -96,15 +105,19 @@ struct NowPlayingMotionCover: View {
             let artworkHeight = artworkSide * 1.2
             ZStack(alignment: .topLeading) {
                 cover.base
-                LoopingVideo(url: cover.url, playing: playing, onReady: {})
-                    .frame(width: size.width, height: size.height)
-                    .scaleEffect(1.18)
-                    .blur(radius: 32)
+                if let preview = cover.preview {
+                    Image(uiImage: preview)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: size.width, height: size.height)
+                        .scaleEffect(1.18)
+                        .blur(radius: 32)
+                }
                 Color.black.opacity(0.16)
-                LoopingVideo(url: cover.url, playing: playing, onReady: onReady)
+                LoopingVideo(url: cover.url, playing: playing, feathered: true, onReady: onReady)
                     .frame(width: artworkSide, height: artworkHeight)
                     .clipped()
-                    .mask(FullBleedArtworkFeatherMask())
                     .position(x: size.width / 2, y: topInset + 8 + artworkHeight / 2)
             }
             .frame(width: size.width, height: size.height)
@@ -119,9 +132,12 @@ struct NowPlayingMotionCover: View {
 private struct LoopingVideo: UIViewRepresentable {
     let url: URL
     let playing: Bool
+    let feathered: Bool
     let onReady: () -> Void
 
-    func makeUIView(context: Context) -> LoopingVideoView { LoopingVideoView(url: url) }
+    func makeUIView(context: Context) -> LoopingVideoView {
+        LoopingVideoView(url: url, feathered: feathered)
+    }
 
     func updateUIView(_ view: LoopingVideoView, context: Context) {
         view.onReady = onReady
@@ -143,8 +159,11 @@ final class LoopingVideoView: UIView {
     private var looper: AVPlayerLooper?
     private var readiness: NSKeyValueObservation?
     private var activation: NSObjectProtocol?
+    private let feathered: Bool
+    private var featherMask: CAGradientLayer?
 
-    init(url: URL) {
+    init(url: URL, feathered: Bool = false) {
+        self.feathered = feathered
         super.init(frame: .zero)
         player.isMuted = true
         player.allowsExternalPlayback = false
@@ -156,7 +175,10 @@ final class LoopingVideoView: UIView {
         layer.player = player
         readiness = layer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
             guard layer.isReadyForDisplay else { return }
-            DispatchQueue.main.async { self?.onReady() }
+            DispatchQueue.main.async {
+                self?.onReady()
+                self?.apply()
+            }
         }
         // The system pauses video players in the background and leaves them so.
         activation = NotificationCenter.default.addObserver(
@@ -168,6 +190,30 @@ final class LoopingVideoView: UIView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     deinit { if let activation { NotificationCenter.default.removeObserver(activation) } }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard feathered else { return }
+        if featherMask == nil {
+            let gradient = CAGradientLayer()
+            gradient.startPoint = CGPoint(x: 0.5, y: 0)
+            gradient.endPoint = CGPoint(x: 0.5, y: 1)
+            gradient.colors = [
+                UIColor.clear.cgColor,
+                UIColor.white.withAlphaComponent(0.20).cgColor,
+                UIColor.white.withAlphaComponent(0.70).cgColor,
+                UIColor.white.cgColor,
+                UIColor.white.cgColor,
+                UIColor.white.withAlphaComponent(0.70).cgColor,
+                UIColor.white.withAlphaComponent(0.20).cgColor,
+                UIColor.clear.cgColor,
+            ]
+            gradient.locations = [0.00, 0.025, 0.055, 0.09, 0.90, 0.945, 0.975, 1.00]
+            layer.mask = gradient
+            featherMask = gradient
+        }
+        featherMask?.frame = bounds
+    }
 
     private func apply() { playing ? player.play() : player.pause() }
 
