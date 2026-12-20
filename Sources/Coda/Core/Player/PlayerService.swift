@@ -1575,7 +1575,7 @@ final class PlayerService: ObservableObject {
         fmLoadID = nil
         cancelQishuiFeedLoad()
         qishuiFeedDrained = false
-        if !LocalMusicStore.isLocalID(track.id) {
+        if !track.isLocalFile {
             PlatformCatalogStore.shared.restore(track)
         }
         offlineScan?.cancel()
@@ -1650,7 +1650,7 @@ final class PlayerService: ObservableObject {
                                 skipsLocalCopies: Bool = false,
                                 resumeAt: TimeInterval = 0) async {
         // 二改 beta50：本地歌曲直接播放同步进 App 的文件，不查询任何在线音源。
-        if LocalMusicStore.isLocalID(track.id) {
+        if track.isLocalFile {
             guard let fileURL = LocalMusicStore.shared.localFileURL(for: track.id),
                   FileManager.default.fileExists(atPath: fileURL.path) else {
                 guard generation == resolveGeneration else { return }
@@ -2247,7 +2247,7 @@ final class PlayerService: ObservableObject {
 
     private func loadLyrics(for track: Track, generation: Int, userInitiated: Bool = false) async {
         guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
-        if LocalMusicStore.isLocalID(track.id) {
+        if track.isLocalFile {
             lyricsLoad?.task.cancel()
             lyricsLoad = nil
             lyricsLoadFailed = false
@@ -2895,7 +2895,7 @@ final class PlayerService: ObservableObject {
     private func scrobbleStartIfNeeded() {
         guard let track = currentTrack else { return }
         localHistory.begin(track)
-        if LocalMusicStore.isLocalID(track.id) { return }
+        if track.isLocalFile { return }
         if !isTrial { cloudHistoryReporter.begin(track) }
         let report = PlaybackReport(track: track, position: engine.currentPlaybackTime ?? progress,
                                     sourceID: source.sourceID > 0 ? source.sourceID : track.album.id,
@@ -2904,7 +2904,7 @@ final class PlayerService: ObservableObject {
     }
 
     private func scrobbleIfNeeded(completed: Bool) {
-        if let track = currentTrack, LocalMusicStore.isLocalID(track.id) {
+        if let track = currentTrack, track.isLocalFile {
             localHistory.finish()
             return
         }

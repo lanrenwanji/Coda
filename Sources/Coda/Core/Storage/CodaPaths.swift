@@ -58,6 +58,19 @@ enum CodaPaths {
         #endif
     }
 
+    /// 二改：iOS 本地歌曲自动同步文件夹，位于本 App 的 Documents 下，
+    /// 文件 App 中可见为「我的 iPhone ▸ Lyra ▸ 本地歌曲」。无需目录授权，
+    /// 用户把音乐文件夹放进去后即可持续同步。
+    static var publicLocalMusic: URL? {
+        #if os(iOS)
+        if isOfflineUITest { return nil }
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return documents.appendingPathComponent("本地歌曲", isDirectory: true)
+        #else
+        return nil
+        #endif
+    }
+
     static var storageRoots: [URL] {
         if isOfflineUITest { return [applicationSupport] }
         #if os(iOS)

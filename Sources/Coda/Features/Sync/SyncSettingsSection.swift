@@ -7,7 +7,6 @@ struct SyncSettingsSection: View {
     @EnvironmentObject private var fileImporter: FilePicker
     @State private var connectionError: String?
     @State private var confirmsPlugins = false
-    @AppStorage("lyra.folderPickerTipSeen") private var folderPickerTipSeen = false
     @State private var showingFolderPickerTip = false
 
     private var errorMessage: String? { connectionError ?? sync.errorMessage }
@@ -58,12 +57,11 @@ struct SyncSettingsSection: View {
         }
         .confirmationDialog("选择同步文件夹", isPresented: $showingFolderPickerTip, titleVisibility: .visible) {
             Button("去选择") {
-                folderPickerTipSeen = true
                 presentDirectoryPicker()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("返回上一层，点文件夹图标上的圆圈勾选（不要点进文件夹），再点右上角「打开」。没看到圆圈时点右上角「···」→「选择」。")
+            Text("请选择目标位置（例如 iCloud Drive 里的「歌曲」），点右上角「保存/存储」。Lyra 会把同步文件夹放到这里并取得目录授权；若提示已存在同名文件夹，选择合并即可。")
         }
     }
 
@@ -132,28 +130,39 @@ struct SyncSettingsSection: View {
     }
 
     private func pickDirectory() {
-        if folderPickerTipSeen { presentDirectoryPicker() } else { showingFolderPickerTip = true }
+        showingFolderPickerTip = true
     }
 
     private func presentDirectoryPicker() {
-        // 文件夹用多选模式才有可勾选的圆圈；在父列表勾选文件夹再点「打开」。
-        // 单选模式只有「打开」，进入目录后点它会直接被系统当成取消。
-        fileImporter.present([.folder], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let directories):
-                guard let directory = directories.first else {
-                    connectionError = String(localized: "没有获取到所选文件夹，请重试")
-                    return
-                }
-                connectionError = nil
-                // 在 picker 回调里同步开启安全作用域，避免等待异步任务时
-                // File Provider 的临时授权失效；随后由同步仓库接管并在断开时释放。
-                let scopeStarted = directory.startAccessingSecurityScopedResource()
-                Task { await sync.connect(to: directory, scopeStarted: scopeStarted) }
-            case .failure(let error):
-                if (error as? CocoaError)?.code != .userCancelled {
-                    connectionError = error.localizedDescription
-                }
+        // iOS 27 的打开模式选择器没有目录确认控件，改用保存/移动目录：
+        // 系统移动一个名为 Lyra 的临时目录到用户选择的位置，返回移动后的
+        // 目录 URL（带安全作用域），之后 SyncRepository 直接把它当作同步根。
+        #if os(iOS)
+        fileImporter.presentDirectoryDestination(named: CodaIdentity.syncDirectoryName) { result in
+            handleDirectoryResult(result)
+        }
+        #else
+        fileImporter.present([.folder], allowsMultipleSelection: false) { result in
+            handleDirectoryResult(result)
+        }
+        #endif
+    }
+
+    private func handleDirectoryResult(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let directories):
+            guard let directory = directories.first else {
+                connectionError = String(localized: "没有获取到所选文件夹，请重试")
+                return
+            }
+            connectionError = nil
+            // 在 picker 回调里同步开启安全作用域，避免等待异步任务时
+            // File Provider 的临时授权失效；随后由同步仓库接管并在断开时释放。
+            let scopeStarted = directory.startAccessingSecurityScopedResource()
+            Task { await sync.connect(to: directory, scopeStarted: scopeStarted) }
+        case .failure(let error):
+            if (error as? CocoaError)?.code != .userCancelled {
+                connectionError = error.localizedDescription
             }
         }
     }

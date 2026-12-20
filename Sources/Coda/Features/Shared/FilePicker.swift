@@ -12,11 +12,10 @@ import UIKit
 /// `fileImporter` on iOS 26+ can leave a script file unselectable, while the
 /// UIKit picker with `.item`, multiple selection (which adds the 打开 button)
 /// and `asCopy` lets any file be picked and read after the picker closes.
-/// Folder picks intentionally keep multiple selection enabled: on iOS 26/27
-/// the single-select picker only shows 打开 and pressing it while inside a
-/// folder ends in documentPickerWasCancelled. With multiple selection the
-/// folder icons get visible check circles; tick the folder in its parent list
-/// and press 打开 to return it.
+/// Folder picks use the designated initializer with `asCopy: false` and single
+/// selection. The convenience initializer on iOS 27 can fall into file mode
+/// (folder rows only show a disclosure chevron and cannot be selected); the
+/// explicit non-copy initializer returns the folder's security-scoped URL.
 @MainActor
 final class FilePicker: ObservableObject {
     struct Request {
@@ -26,13 +25,16 @@ final class FilePicker: ObservableObject {
         let allowsMultipleSelection: Bool
         let completion: @MainActor (Result<[URL], Error>) -> Void
 
-        /// iOS 26/27 only exposes checkable rows (and a working confirm) when
-        /// folder picking runs in multiple-selection mode.
         var picksFolder: Bool { allowedContentTypes.contains(.folder) }
     }
 
     @Published var isPresented = false
     @Published private(set) var request: Request?
+
+    /// iOS 导出/移动目录选择器用完后要清理的临时根目录。
+    #if os(iOS)
+    private var exportCleanupRoot: URL?
+    #endif
 
     func present(_ allowedContentTypes: [UTType], asCopy: Bool = false, allowsMultipleSelection: Bool = false,
                  completion: @escaping @MainActor (Result<[URL], Error>) -> Void) {
@@ -43,6 +45,18 @@ final class FilePicker: ObservableObject {
         #else
         self.request = request
         isPresented = true
+        #endif
+    }
+
+    /// 用系统「保存/移动」选择器把临时目录移入目标位置，返回移动后的目录 URL。
+    /// iOS 27 的「打开」文件夹选择器只允许进入目录、没有选择控件；「保存/移动」
+    /// 模式会返回目标目录且宿主有访问权限，可用于创建同步根并保存安全书签。
+    func presentDirectoryDestination(named folderName: String,
+                                     completion: @escaping @MainActor (Result<[URL], Error>) -> Void) {
+        #if os(iOS)
+        presentExportDirectoryPicker(named: folderName, completion: completion)
+        #else
+        present([.folder], allowsMultipleSelection: false, completion: completion)
         #endif
     }
 
@@ -61,6 +75,70 @@ final class FilePicker: ObservableObject {
     /// The picker holds its delegate weakly.
     private var pickerDelegate: PickerDelegate?
 
+    private func presentExportDirectoryPicker(named folderName: String,
+                                              completion: @escaping @MainActor (Result<[URL], Error>) -> Void) {
+        guard let presenter = Self.topViewController() else {
+            RunLog.warning(.storage, "文件选择器无法找到顶层页面")
+            completion(.failure(CocoaError(.fileReadUnknown)))
+            return
+        }
+        let request = Request(allowedContentTypes: [.folder], asCopy: false,
+                              allowsMultipleSelection: false, completion: completion)
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LyraExport-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let staged = root.appendingPathComponent(folderName, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+            // Files 对空目录的移动兼容性不稳定，放一个隐藏占位文件，返回后立即删掉。
+            try Data("Lyra".utf8).write(to: staged.appendingPathComponent(Self.placeholderName))
+        } catch {
+            RunLog.warning(.storage, "创建导出目录失败：\(error.localizedDescription)")
+            completion(.failure(error))
+            return
+        }
+        exportCleanupRoot = root
+        let picker = UIDocumentPickerViewController(forExporting: [staged], asCopy: false)
+        picker.allowsMultipleSelection = false
+        // 关闭 iPad 上的 popover 形态，避免移动目录时布局异常。
+        picker.modalPresentationStyle = .formSheet
+        RunLog.info(.storage, "打开目录保存选择器：名称=\(folderName)，模式=移动(asCopy=false)")
+        let delegate = PickerDelegate { [weak self] urls in
+            guard let self else { return }
+            self.pickerDelegate = nil
+            self.cleanupExportTemp()
+            if let urls, let directory = urls.first {
+                self.removePlaceholder(in: directory)
+                self.finish(.success([directory]))
+            } else {
+                self.request = nil
+            }
+        }
+        pickerDelegate = delegate
+        picker.delegate = delegate
+        self.request = request
+        presenter.present(picker, animated: true)
+    }
+
+    private static let placeholderName = ".lyra-folder-placeholder"
+
+    private func removePlaceholder(in directory: URL) {
+        let isDirectory = (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        RunLog.info(.storage, "目录保存返回：目录=\(isDirectory)，名称=\(directory.lastPathComponent)")
+        let started = directory.startAccessingSecurityScopedResource()
+        defer { if started { directory.stopAccessingSecurityScopedResource() } }
+        let placeholder = directory.appendingPathComponent(Self.placeholderName)
+        if FileManager.default.fileExists(atPath: placeholder.path) {
+            try? FileManager.default.removeItem(at: placeholder)
+        }
+    }
+
+    private func cleanupExportTemp() {
+        if let root = exportCleanupRoot {
+            try? FileManager.default.removeItem(at: root)
+            exportCleanupRoot = nil
+        }
+    }
+
     private func presentDocumentPicker(_ request: Request) {
         guard let presenter = Self.topViewController() else {
             RunLog.warning(.storage, "文件选择器无法找到顶层页面")
@@ -69,16 +147,17 @@ final class FilePicker: ObservableObject {
         }
         let picker: UIDocumentPickerViewController
         if request.picksFolder {
-            // 文件夹继续用目录专用初始化器；同时强制多选，让系统显示可勾选的圆圈。
-            // 单选界面只有右上角「打开」，在目录内点它会被系统当成取消。
-            picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes)
-            picker.allowsMultipleSelection = true
+            // 必须显式传 asCopy: false 使用指定初始化器，并且保持单选。
+            // iOS 27 上便捷初始化器会落进文件模式：文件夹行只有箭头、没有选择圆圈。
+            picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes,
+                                                    asCopy: false)
+            picker.allowsMultipleSelection = false
         } else {
             picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes,
                                                     asCopy: request.asCopy)
             picker.allowsMultipleSelection = request.allowsMultipleSelection
         }
-        RunLog.info(.storage, "打开文件选择器：类型=\(request.allowedContentTypes.map(\.identifier).joined(separator: ","))，文件夹=\(request.picksFolder)，多选=\(picker.allowsMultipleSelection)")
+        RunLog.info(.storage, "打开文件选择器：类型=\(request.allowedContentTypes.map(\.identifier).joined(separator: ","))，文件夹=\(request.picksFolder)，多选=\(picker.allowsMultipleSelection)，asCopy=false=\(request.picksFolder)")
         let delegate = PickerDelegate { [weak self] urls in
             guard let self else { return }
             self.pickerDelegate = nil

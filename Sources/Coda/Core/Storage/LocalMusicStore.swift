@@ -7,9 +7,26 @@ private let localMusicSupportedExtensions: Set<String> = [
     "mp3", "m4a", "aac", "flac", "alac", "wav", "aiff", "aif", "caf", "mp4", "m4b",
 ]
 
+/// 单独导入的歌曲没有外部文件夹，用固定 ID 作为内部「导入的歌曲」分组。
+private let localImportedFolderID = UUID(uuidString: "A11CE000-0000-4000-8000-000000000001")!
+/// 文件 App 可见的自动同步文件夹（Documents/本地歌曲）。
+private let localDocumentsFolderID = UUID(uuidString: "A11CE000-0000-4000-8000-000000000002")!
+extension LocalMusicStore {
+    static let documentsFolderID = localDocumentsFolderID
+}
+
 /// 二改 beta50：本地歌曲同步。
 /// 用户选择文件夹后，把其中的音频复制进 App 自己的存储，读取内嵌标题/歌手/封面
 /// 以及同名 `.lrc` 歌词；再次同步时只处理新增或有变化的文件，并删除已移除的歌曲。
+/// 二改 beta63：给 App 外壳 target 调用，文件 App「在 Lyra 中打开」传入的文件夹/文件。
+public enum LyraFileOpenHandler {
+    public static func handle(_ url: URL) {
+        Task { @MainActor in
+            await LocalMusicStore.shared.addFolders([url])
+        }
+    }
+}
+
 @MainActor
 final class LocalMusicStore: ObservableObject {
     static let shared = LocalMusicStore()
@@ -20,6 +37,8 @@ final class LocalMusicStore: ObservableObject {
         let trackCount: Int
         let lastSyncedAt: Date?
         let error: String?
+
+        var isRemovable: Bool { id != LocalMusicStore.documentsFolderID }
     }
 
     @Published private(set) var tracks: [Track] = []
@@ -73,18 +92,34 @@ final class LocalMusicStore: ObservableObject {
     private var filesDirectory: URL { baseDirectory.appendingPathComponent("files", isDirectory: true) }
     private var artworksDirectory: URL { baseDirectory.appendingPathComponent("artwork", isDirectory: true) }
     private var lyricsDirectory: URL { baseDirectory.appendingPathComponent("lyrics", isDirectory: true) }
+    /// 用户单独导入的歌曲文件先集中放进这里，再按与文件夹相同的方式扫描入库。
+    private var importedDirectory: URL { baseDirectory.appendingPathComponent("Imported", isDirectory: true) }
     private var manifestURL: URL { baseDirectory.appendingPathComponent("manifest.json") }
 
     private var storedFolders: [StoredFolder] = []
     private var storedTracks: [StoredTrack] = []
     private var folderErrors: [UUID: String] = [:]
 
-    static nonisolated func isLocalID(_ id: Int) -> Bool { id < 0 }
-
+    
     private init() {
         ensureDirectories()
         loadManifest()
+        ensureBuiltInFolders()
         rebuildPublishedState()
+    }
+
+    private func ensureBuiltInFolders() {
+        #if os(iOS)
+        guard let directory = CodaPaths.publicLocalMusic else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let name = String(localized: "本地歌曲（文件 App 自动同步）")
+        if let index = storedFolders.firstIndex(where: { $0.id == localDocumentsFolderID }) {
+            storedFolders[index].name = name
+        } else {
+            storedFolders.append(StoredFolder(id: localDocumentsFolderID, name: name, bookmark: Data(), lastSyncedAt: nil))
+        }
+        saveManifest()
+        #endif
     }
 
     // MARK: - Public API
@@ -119,19 +154,33 @@ final class LocalMusicStore: ObservableObject {
     func addFolders(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
         var changed = false
+        var activeScopes: [URL] = []
+        defer {
+            for url in activeScopes { url.stopAccessingSecurityScopedResource() }
+        }
         for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            // 安全作用域要一直保持到 syncAll 完成；否则 iCloud Drive /
+            // File Provider 目录会在保存书签后立刻失去读取权限。
+            if url.startAccessingSecurityScopedResource() { activeScopes.append(url) }
             do {
                 let bookmark = try Self.makeBookmark(for: url)
-                if storedFolders.contains(where: { Self.sameFolder($0.bookmark, url) }) { continue }
-                storedFolders.append(StoredFolder(
-                    id: UUID(),
-                    name: url.lastPathComponent.isEmpty ? String(localized: "本地文件夹") : url.lastPathComponent,
-                    bookmark: bookmark,
-                    lastSyncedAt: nil
-                ))
-                changed = true
+                let name = url.lastPathComponent.isEmpty ? String(localized: "本地文件夹") : url.lastPathComponent
+                if let index = storedFolders.firstIndex(where: { Self.sameFolder($0.bookmark, url) }) {
+                    // 重新选择同一目录时刷新书签，修复之前无权限的旧授权。
+                    storedFolders[index].bookmark = bookmark
+                    storedFolders[index].name = name
+                    storedFolders[index].lastSyncedAt = nil
+                    folderErrors[storedFolders[index].id] = nil
+                    changed = true
+                } else {
+                    storedFolders.append(StoredFolder(
+                        id: UUID(),
+                        name: name,
+                        bookmark: bookmark,
+                        lastSyncedAt: nil
+                    ))
+                    changed = true
+                }
             } catch {
                 errorMessage = String(localized: "无法保存文件夹授权：\(error.localizedDescription)")
             }
@@ -144,7 +193,60 @@ final class LocalMusicStore: ObservableObject {
         await syncAll()
     }
 
+    /// 导入单个或多个本地歌曲文件。文件会被复制到 App 自己的存储，
+    /// 统一放进「导入的歌曲」分组，和文件夹同步的歌曲一样支持播放、封面与离线保存。
+    func importFiles(_ urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: importedDirectory, withIntermediateDirectories: true)
+        } catch {
+            errorMessage = String(localized: "无法创建本地歌曲存储：\(error.localizedDescription)")
+            return
+        }
+
+        var copiedAny = false
+        for url in urls {
+            let ext = url.pathExtension.lowercased()
+            guard localMusicSupportedExtensions.contains(ext) else { continue }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard fm.fileExists(atPath: url.path) else { continue }
+            let name = url.lastPathComponent.isEmpty
+                ? "\(UUID().uuidString).\(ext)"
+                : url.lastPathComponent
+            let destination = importedDirectory.appendingPathComponent(name, isDirectory: false)
+            let temporary = importedDirectory.appendingPathComponent("tmp-\(UUID().uuidString).\(ext)")
+            do {
+                try fm.copyItem(at: url, to: temporary)
+                if fm.fileExists(atPath: destination.path) {
+                    try fm.removeItem(at: destination)
+                }
+                try fm.moveItem(at: temporary, to: destination)
+                copiedAny = true
+            } catch {
+                try? fm.removeItem(at: temporary)
+                errorMessage = String(localized: "导入歌曲失败：\(error.localizedDescription)")
+            }
+        }
+
+        guard copiedAny else { return }
+        if let index = storedFolders.firstIndex(where: { $0.id == localImportedFolderID }) {
+            storedFolders[index].name = String(localized: "导入的歌曲")
+        } else {
+            storedFolders.append(StoredFolder(
+                id: localImportedFolderID,
+                name: String(localized: "导入的歌曲"),
+                bookmark: Data(),
+                lastSyncedAt: nil
+            ))
+        }
+        saveManifest()
+        await syncAll()
+    }
+
     func removeFolder(_ id: UUID) {
+        guard id != localDocumentsFolderID else { return }
         let removedTracks = storedTracks.filter { $0.folderID == id }
         storedFolders.removeAll { $0.id == id }
         storedTracks.removeAll { $0.folderID == id }
@@ -152,6 +254,12 @@ final class LocalMusicStore: ObservableObject {
         saveManifest()
         rebuildPublishedState()
         deleteFiles(for: removedTracks)
+        if id == localImportedFolderID,
+           let contents = try? FileManager.default.contentsOfDirectory(
+               at: importedDirectory, includingPropertiesForKeys: nil
+           ) {
+            for file in contents { try? FileManager.default.removeItem(at: file) }
+        }
         if statusMessage == nil { statusMessage = String(localized: "已移除文件夹") }
     }
 
@@ -179,13 +287,15 @@ final class LocalMusicStore: ObservableObject {
         let files = filesDirectory
         let artworks = artworksDirectory
         let lyrics = lyricsDirectory
+        let imported = importedDirectory
         let result = await Task.detached(priority: .userInitiated) {
             await Self.scan(
                 folders: folders,
                 existingTracks: existing,
                 filesDirectory: files,
                 artworksDirectory: artworks,
-                lyricsDirectory: lyrics
+                lyricsDirectory: lyrics,
+                importedDirectory: imported
             )
         }.value
 
@@ -212,7 +322,7 @@ final class LocalMusicStore: ObservableObject {
 
     private func ensureDirectories() {
         let fm = FileManager.default
-        for directory in [baseDirectory, filesDirectory, artworksDirectory, lyricsDirectory] {
+        for directory in [baseDirectory, filesDirectory, artworksDirectory, lyricsDirectory, importedDirectory] {
             try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         }
     }
@@ -317,13 +427,17 @@ final class LocalMusicStore: ObservableObject {
         existingTracks: [StoredTrack],
         filesDirectory: URL,
         artworksDirectory: URL,
-        lyricsDirectory: URL
+        lyricsDirectory: URL,
+        importedDirectory: URL
     ) async -> ScanResult {
         var updatedFolders: [StoredFolder] = []
         var outputTracks: [StoredTrack] = []
         var errors: [UUID: String] = [:]
         let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        let keys: [URLResourceKey] = [
+            .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
+            .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
+        ]
 
         for var folder in folders {
             if Task.isCancelled {
@@ -338,7 +452,15 @@ final class LocalMusicStore: ObservableObject {
 
             let folderURL: URL
             do {
-                folderURL = try resolveBookmark(folder.bookmark)
+                if folder.id == localImportedFolderID {
+                    try FileManager.default.createDirectory(at: importedDirectory, withIntermediateDirectories: true)
+                    folderURL = importedDirectory
+                } else if folder.id == localDocumentsFolderID, let publicDirectory = CodaPaths.publicLocalMusic {
+                    try FileManager.default.createDirectory(at: publicDirectory, withIntermediateDirectories: true)
+                    folderURL = publicDirectory
+                } else {
+                    folderURL = try resolveBookmark(folder.bookmark)
+                }
             } catch {
                 errors[folder.id] = String(localized: "无法访问文件夹，请重新选择")
                 outputTracks.append(contentsOf: existingForFolder)
@@ -363,8 +485,22 @@ final class LocalMusicStore: ObservableObject {
                 if Task.isCancelled { break }
                 let ext = fileURL.pathExtension.lowercased()
                 guard localMusicSupportedExtensions.contains(ext) else { continue }
+                // 枚举出来的每个文件 URL 也可能是独立的安全作用域 URL。
+                let fileScoped = fileURL.startAccessingSecurityScopedResource()
+                defer { if fileScoped { fileURL.stopAccessingSecurityScopedResource() } }
                 guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
                       values.isRegularFile == true else { continue }
+                // iCloud Drive 里的音频可能还没下载到本机，先触发下载并等待。
+                if values.isUbiquitousItem == true,
+                   values.ubiquitousItemDownloadingStatus == .notDownloaded {
+                    try? fm.startDownloadingUbiquitousItem(at: fileURL)
+                    for _ in 0..<30 {
+                        if Task.isCancelled { break }
+                        try? await Task.sleep(for: .milliseconds(500))
+                        let current = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+                        if current?.ubiquitousItemDownloadingStatus != .notDownloaded { break }
+                    }
+                }
                 let relative = relativePath(of: fileURL, in: folderURL)
                 guard !relative.isEmpty else { continue }
                 seen.insert(relative)
@@ -506,6 +642,8 @@ final class LocalMusicStore: ObservableObject {
         ]
         let name = "\(abs(trackID)).lrc"
         for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path) {
+            let scoped = candidate.startAccessingSecurityScopedResource()
+            defer { if scoped { candidate.stopAccessingSecurityScopedResource() } }
             if let text = try? String(contentsOf: candidate, encoding: .utf8),
                (try? text.write(to: lyricsDirectory.appendingPathComponent(name), atomically: true, encoding: .utf8)) != nil {
                 return name

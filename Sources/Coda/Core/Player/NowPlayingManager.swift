@@ -382,7 +382,7 @@ final class NowPlayingManager {
             #endif
         }
 
-        guard SettingsManager.shared.motionCoverEnabled, !LocalMusicStore.isLocalID(trackID) else { return }
+        guard SettingsManager.shared.motionCoverEnabled, !track.isLocalFile else { return }
 
         // 3. 静态全屏封面已经显示，后台再慢慢匹配并重编码真实动态封面。
         var videoURL = await MotionCoverStore.shared.video(for: track)

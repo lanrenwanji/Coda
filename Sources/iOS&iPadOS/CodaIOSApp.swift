@@ -31,6 +31,15 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         LyraLiveHost.terminateLiveActivity()
     }
 
+    /// 二改 beta63：文件 App 通过「共享/在 Lyra 中打开」传入文件夹。
+    /// 拿到的是系统给的目录 URL，交给本地歌曲存储保存书签并立即同步。
+    func application(_ app: UIApplication, open url: URL,
+                     options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        guard url.isFileURL else { return false }
+        LyraFileOpenHandler.handle(url)
+        return true
+    }
+
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         ShakeOrientationController.supportedOrientations

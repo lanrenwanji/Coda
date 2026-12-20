@@ -55,6 +55,9 @@ struct Track: Codable, Hashable, Identifiable {
     let isCloud: Bool
     /// Some endpoints (cloudsearch, FM) embed the privilege in the track itself.
     let embeddedPrivilege: TrackPrivilege?
+    /// 二改 beta55：本地文件同步导入标记。不能用负数 id 判断本地歌曲：
+    /// Apple Music 国区等平台的曲目 ID 也可能为负数。
+    let isLocalFile: Bool
 
     /// The platform this song comes from.
     var provider: MusicProvider { platformSong.flatMap { MusicProvider(rawValue: $0.source.rawValue) } ?? .netease }
@@ -69,6 +72,7 @@ struct Track: Codable, Hashable, Identifiable {
         case dt, duration
         case alia, alias
         case tns, fee, mv, no, cd, noCopyrightRcmd, pc, privilege
+        case lyraLocalFile
     }
 
     init(id: Int, song: ProviderSong, artists: [ArtistRef], album: AlbumRef) {
@@ -87,6 +91,7 @@ struct Track: Codable, Hashable, Identifiable {
         noCopyright = false
         isCloud = song.kugou?.cloud != nil
         embeddedPrivilege = nil
+        isLocalFile = false
     }
 
     /// 二改 beta50：本地文件夹同步导入的歌曲。使用固定的负数 id 与播放页/队列区分，
@@ -107,6 +112,7 @@ struct Track: Codable, Hashable, Identifiable {
         noCopyright = false
         isCloud = false
         embeddedPrivilege = nil
+        isLocalFile = true
     }
 
     init(from decoder: Decoder) throws {
@@ -133,6 +139,12 @@ struct Track: Codable, Hashable, Identifiable {
             && (try? c.decodeNil(forKey: .noCopyrightRcmd)) == false
         isCloud = c.contains(.pc) && (try? c.decodeNil(forKey: .pc)) == false
         embeddedPrivilege = try? c.decode(TrackPrivilege.self, forKey: .privilege)
+        if let savedLocalFlag = try? c.decode(Bool.self, forKey: .lyraLocalFile) {
+            isLocalFile = savedLocalFlag
+        } else {
+            // 兼容旧版本保存的队列/历史：旧本地歌曲没有标记，特征是负数 id 且无平台曲目信息。
+            isLocalFile = platformSong == nil && id < 0
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -152,6 +164,7 @@ struct Track: Codable, Hashable, Identifiable {
         if isCloud { try c.encode([String: String](), forKey: .pc) }
         if noCopyright { try c.encode([String: String](), forKey: .noCopyrightRcmd) }
         try c.encodeIfPresent(embeddedPrivilege, forKey: .privilege)
+        if isLocalFile { try c.encode(true, forKey: .lyraLocalFile) }
     }
 }
 

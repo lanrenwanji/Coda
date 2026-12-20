@@ -1,17 +1,20 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#endif
 
 /// 二改 beta51：本地歌曲页。支持选择文件夹、手动/自动同步、移除文件夹。
 struct LocalMusicView: View {
     @ObservedObject private var store = LocalMusicStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var filePicker = FilePicker()
     private let player = PlayerService.shared
     private var trackLayout = MusicLibraryTrackLayout()
     @State private var filter = ""
     @State private var sort: MusicLibrarySort = .original
     @State private var confirmingRemove: LocalMusicStore.FolderSummary?
-    @AppStorage("lyra.folderPickerTipSeen") private var folderPickerTipSeen = false
-    @State private var showingFolderPickerTip = false
+    @State private var showingFolderHelp = false
 
     var body: some View {
         let displayed = trackLayout.usesPanel ? sort.tracks(store.tracks, matching: filter) : store.tracks
@@ -20,7 +23,7 @@ struct LocalMusicView: View {
                 title: String(localized: "本地歌曲"),
                 icon: "folder.fill",
                 tracks: store.tracks,
-                subtitle: String(localized: "本地文件夹"),
+                subtitle: String(localized: "本地歌曲与文件夹"),
                 filter: $filter,
                 sort: $sort
             ) {
@@ -49,9 +52,14 @@ struct LocalMusicView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Button {
-                        chooseFolders()
+                        chooseFiles()
                     } label: {
-                        Label("添加文件夹", systemImage: "folder.badge.plus")
+                        Label("导入歌曲文件", systemImage: "music.note")
+                    }
+                    Button {
+                        showingFolderHelp = true
+                    } label: {
+                        Label("自动同步文件夹（文件 App）", systemImage: "folder.badge.gearshape")
                     }
                     Button {
                         Task { await store.syncAll() }
@@ -62,11 +70,15 @@ struct LocalMusicView: View {
                     if !store.folders.isEmpty {
                         Divider()
                         ForEach(store.folders) { folder in
-                            Menu {
-                                Button("移除文件夹", role: .destructive) {
-                                    confirmingRemove = folder
+                            if folder.isRemovable {
+                                Menu {
+                                    Button("移除文件夹", role: .destructive) {
+                                        confirmingRemove = folder
+                                    }
+                                } label: {
+                                    Text(verbatim: "\(folder.name)（\(folder.trackCount) 首）")
                                 }
-                            } label: {
+                            } else {
                                 Text(verbatim: "\(folder.name)（\(folder.trackCount) 首）")
                             }
                         }
@@ -80,14 +92,18 @@ struct LocalMusicView: View {
         }
         .filePickerHost(filePicker)
         .task { await store.syncIfNeeded() }
-        .confirmationDialog("选择文件夹", isPresented: $showingFolderPickerTip, titleVisibility: .visible) {
-            Button("去选择") {
-                folderPickerTipSeen = true
-                presentFolderPicker()
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { Task { await store.syncAll() } }
+        }
+        .alert("自动同步文件夹", isPresented: $showingFolderHelp) {
+            #if os(iOS)
+            Button("打开文件 App") {
+                if let url = URL(string: "shareddocuments://") { UIApplication.shared.open(url) }
             }
+            #endif
             Button("取消", role: .cancel) {}
         } message: {
-            Text("返回上一层，点文件夹图标上的圆圈勾选（不要点进文件夹），再点右上角「打开」。没看到圆圈时点右上角「···」→「选择」。")
+            Text("在「文件」App 里把音乐文件夹复制到「我的 iPhone ▸ Lyra ▸ 本地歌曲」。回到 Lyra 会自动读取其中所有歌曲；以后往这个文件夹里加歌或删歌，切换回 Lyra 就会自动同步。")
         }
         .alert(item: $confirmingRemove) { folder in
             Alert(
@@ -133,44 +149,48 @@ struct LocalMusicView: View {
             EmptyStateView(
                 icon: "folder",
                 title: "还没有本地歌曲",
-                subtitle: "选择音乐文件夹，自动同步其中的歌曲、封面与同名歌词"
+                subtitle: "把音乐文件夹放进「文件 App ▸ 我的 iPhone ▸ Lyra ▸ 本地歌曲」会自动读取并持续同步；也可以直接导入歌曲文件"
             )
-            Button {
-                chooseFolders()
-            } label: {
-                Label("选择文件夹", systemImage: "folder.badge.plus")
+            VStack(spacing: Theme.Spacing.small) {
+                Button {
+                    chooseFiles()
+                } label: {
+                    Label("导入歌曲文件", systemImage: "music.note")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isSyncing)
+                .accessibilityIdentifier("localMusicChooseFiles")
+                Button {
+                    showingFolderHelp = true
+                } label: {
+                    Label("自动同步文件夹", systemImage: "folder.badge.gearshape")
+                }
+                .buttonStyle(.bordered)
+                .disabled(store.isSyncing)
+                .accessibilityIdentifier("localMusicChooseFolder")
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(store.isSyncing)
-            .accessibilityIdentifier("localMusicChooseFolder")
-            if !store.folders.isEmpty {
-                Text("已添加 \(store.folders.count) 个文件夹")
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text("自动同步文件夹：文件 App ▸ 我的 iPhone ▸ Lyra ▸ 本地歌曲")
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, minHeight: 320)
         .padding(.horizontal, Theme.Layout.contentInset)
     }
 
-    private func chooseFolders() {
-        if folderPickerTipSeen { presentFolderPicker() } else { showingFolderPickerTip = true }
-    }
-
-    private func presentFolderPicker() {
-        // 文件夹用多选模式才有可勾选的圆圈；在父列表勾选文件夹再点「打开」。
-        // 单选模式只有「打开」，进入目录后点它会直接被系统当成取消。
-        filePicker.present([.folder], allowsMultipleSelection: true) { result in
+    private func chooseFiles() {
+        // asCopy: 系统先把选中的歌曲文件复制到临时目录，再由 LocalMusicStore
+        // 复制到 App 自己的存储，避免安全作用域授权在异步处理期间失效。
+        filePicker.present([.audio], asCopy: true, allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
                 guard !urls.isEmpty else {
-                    ToastCenter.shared.show(String(localized: "没有获取到所选文件夹，请重试"))
+                    ToastCenter.shared.show(String(localized: "没有获取到所选歌曲，请重试"))
                     return
                 }
-                Task { await store.addFolders(urls) }
+                Task { await store.importFiles(urls) }
             case .failure(let error):
                 if (error as? CocoaError)?.code != .userCancelled {
-                    ToastCenter.shared.show(String(localized: "无法选择文件夹：\(error.localizedDescription)"))
+                    ToastCenter.shared.show(String(localized: "无法选择歌曲：\(error.localizedDescription)"))
                 }
             }
         }
