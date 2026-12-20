@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 二改 beta50：本地歌曲页。支持选择多个文件夹、手动/自动同步、移除文件夹。
+/// 二改 beta51：本地歌曲页。支持选择文件夹、手动/自动同步、移除文件夹。
 struct LocalMusicView: View {
     @ObservedObject private var store = LocalMusicStore.shared
     @StateObject private var filePicker = FilePicker()
@@ -143,12 +143,9 @@ struct LocalMusicView: View {
     }
 
     private func chooseFolders() {
-        #if os(iOS)
-        let allowsMultipleSelection = true
-        #else
-        let allowsMultipleSelection = false
-        #endif
-        filePicker.present([.folder], allowsMultipleSelection: allowsMultipleSelection) { result in
+        // 文件夹选择器必须单选：iOS 26 多选模式下「打开」只确认勾选的行，
+        // 点文件夹只会进入目录，空文件夹会停在「文件夹为空」无法选中。
+        filePicker.present([.folder], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):
                 guard !urls.isEmpty else { return }

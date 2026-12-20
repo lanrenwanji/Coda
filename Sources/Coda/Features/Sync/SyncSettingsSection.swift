@@ -121,15 +121,9 @@ struct SyncSettingsSection: View {
     }
 
     private func pickDirectory() {
-        // Multiple selection on iOS, as for sources and plugins: re-signed
-        // installs can leave a single-selection picker unresponsive. Never
-        // `asCopy`: sync needs the folder itself, not a copy of it.
-        #if os(iOS)
-        let allowsMultipleSelection = true
-        #else
-        let allowsMultipleSelection = false
-        #endif
-        fileImporter.present([.folder], allowsMultipleSelection: allowsMultipleSelection) { result in
+        // 文件夹选择器必须单选：iOS 26 多选模式下无法确认当前进入的文件夹，
+        // 会一直停在空目录界面；这里保持和系统文件夹选择器一致的确认行为。
+        fileImporter.present([.folder], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let directories):
                 guard let directory = directories.first else { return }
