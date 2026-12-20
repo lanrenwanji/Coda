@@ -78,16 +78,12 @@ struct FullBleedArtworkFeatherMask: View {
         LinearGradient(
             stops: [
                 .init(color: .clear, location: 0.00),
-                .init(color: .white.opacity(0.05), location: 0.035),
-                .init(color: .white.opacity(0.24), location: 0.075),
-                .init(color: .white.opacity(0.62), location: 0.12),
-                .init(color: .white.opacity(0.88), location: 0.165),
-                .init(color: .white, location: 0.21),
-                .init(color: .white, location: 0.71),
-                .init(color: .white.opacity(0.88), location: 0.78),
-                .init(color: .white.opacity(0.62), location: 0.84),
-                .init(color: .white.opacity(0.24), location: 0.91),
-                .init(color: .white.opacity(0.05), location: 0.965),
+                .init(color: .white.opacity(0.20), location: 0.025),
+                .init(color: .white.opacity(0.70), location: 0.055),
+                .init(color: .white, location: 0.09),
+                .init(color: .white, location: 0.90),
+                .init(color: .white.opacity(0.70), location: 0.945),
+                .init(color: .white.opacity(0.20), location: 0.975),
                 .init(color: .clear, location: 1.00),
             ],
             startPoint: .top,
@@ -106,6 +102,8 @@ struct NowPlayingFullBleedArtwork: View {
         GeometryReader { geometry in
             let size = geometry.size
             let artworkSide = size.width
+            // 二改 beta29：清晰封面占满锁屏式 5:6 画幅区域（满宽、可裁剪），区域外羽化接入虚化背景。
+            let artworkHeight = artworkSide * 1.2
             ZStack(alignment: .topLeading) {
                 Color.black
                 if let image {
@@ -125,10 +123,10 @@ struct NowPlayingFullBleedArtwork: View {
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: artworkSide, height: artworkSide)
+                        .frame(width: artworkSide, height: artworkHeight)
                         .clipped()
                         .mask(FullBleedArtworkFeatherMask())
-                        .position(x: size.width / 2, y: topInset + 16 + artworkSide / 2)
+                        .position(x: size.width / 2, y: topInset + 8 + artworkHeight / 2)
                 } else {
                     Image(systemName: "music.note")
                         .font(.system(size: 64, weight: .light))

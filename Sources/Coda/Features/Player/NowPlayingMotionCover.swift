@@ -93,6 +93,7 @@ struct NowPlayingMotionCover: View {
         GeometryReader { geometry in
             let size = geometry.size
             let artworkSide = size.width
+            let artworkHeight = artworkSide * 1.2
             ZStack(alignment: .topLeading) {
                 cover.base
                 LoopingVideo(url: cover.url, playing: playing, onReady: {})
@@ -101,10 +102,10 @@ struct NowPlayingMotionCover: View {
                     .blur(radius: 32)
                 Color.black.opacity(0.16)
                 LoopingVideo(url: cover.url, playing: playing, onReady: onReady)
-                    .frame(width: artworkSide, height: artworkSide)
+                    .frame(width: artworkSide, height: artworkHeight)
                     .clipped()
                     .mask(FullBleedArtworkFeatherMask())
-                    .position(x: size.width / 2, y: topInset + 16 + artworkSide / 2)
+                    .position(x: size.width / 2, y: topInset + 8 + artworkHeight / 2)
             }
             .frame(width: size.width, height: size.height)
             .clipped()
