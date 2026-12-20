@@ -3,6 +3,10 @@ import Combine
 import CryptoKit
 import Foundation
 
+private let localMusicSupportedExtensions: Set<String> = [
+    "mp3", "m4a", "aac", "flac", "alac", "wav", "aiff", "aif", "caf", "mp4", "m4b",
+]
+
 /// 二改 beta50：本地歌曲同步。
 /// 用户选择文件夹后，把其中的音频复制进 App 自己的存储，读取内嵌标题/歌手/封面
 /// 以及同名 `.lrc` 歌词；再次同步时只处理新增或有变化的文件，并删除已移除的歌曲。
@@ -74,10 +78,6 @@ final class LocalMusicStore: ObservableObject {
     private var storedFolders: [StoredFolder] = []
     private var storedTracks: [StoredTrack] = []
     private var folderErrors: [UUID: String] = [:]
-
-    private static let supportedExtensions: Set<String> = [
-        "mp3", "m4a", "aac", "flac", "alac", "wav", "aiff", "aif", "caf", "mp4", "m4b",
-    ]
 
     static nonisolated func isLocalID(_ id: Int) -> Bool { id < 0 }
 
@@ -348,11 +348,7 @@ final class LocalMusicStore: ObservableObject {
             let scoped = folderURL.startAccessingSecurityScopedResource()
             defer { if scoped { folderURL.stopAccessingSecurityScopedResource() } }
 
-            guard let enumerator = fm.enumerator(
-                at: folderURL,
-                includingPropertiesForKeys: keys,
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
-            ) else {
+            guard let files = collectFiles(in: folderURL, keys: keys) else {
                 errors[folder.id] = String(localized: "无法读取文件夹")
                 outputTracks.append(contentsOf: existingForFolder)
                 updatedFolders.append(folder)
@@ -363,10 +359,10 @@ final class LocalMusicStore: ObservableObject {
             var seen = Set<String>()
             var hadError = false
 
-            for case let fileURL as URL in enumerator {
+            for fileURL in files {
                 if Task.isCancelled { break }
                 let ext = fileURL.pathExtension.lowercased()
-                guard supportedExtensions.contains(ext) else { continue }
+                guard localMusicSupportedExtensions.contains(ext) else { continue }
                 guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
                       values.isRegularFile == true else { continue }
                 let relative = relativePath(of: fileURL, in: folderURL)
@@ -466,6 +462,20 @@ final class LocalMusicStore: ObservableObject {
         }, errors: errors)
     }
 
+    private nonisolated static func collectFiles(in folderURL: URL, keys: [URLResourceKey]) -> [URL]? {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: folderURL,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        ) else { return nil }
+        var result: [URL] = []
+        for case let url as URL in enumerator {
+            result.append(url)
+        }
+        return result
+    }
+
     private nonisolated static func relativePath(of file: URL, in folder: URL) -> String {
         let folderComponents = folder.standardizedFileURL.pathComponents
         let fileComponents = file.standardizedFileURL.pathComponents
@@ -497,7 +507,7 @@ final class LocalMusicStore: ObservableObject {
         let name = "\(abs(trackID)).lrc"
         for candidate in candidates where FileManager.default.fileExists(atPath: candidate.path) {
             if let text = try? String(contentsOf: candidate, encoding: .utf8),
-               try? text.write(to: lyricsDirectory.appendingPathComponent(name), atomically: true, encoding: .utf8) {
+               (try? text.write(to: lyricsDirectory.appendingPathComponent(name), atomically: true, encoding: .utf8)) != nil {
                 return name
             }
         }
