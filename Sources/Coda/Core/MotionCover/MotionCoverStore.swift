@@ -44,8 +44,8 @@ final class MotionCoverStore {
     static func albumKey(_ track: Track) -> String? {
         let album = RecordingMatcher.normalized(track.album.name)
         guard !album.isEmpty, let artist = track.artists.first.map({ RecordingArtistName.key($0.name) }), !artist.isEmpty else { return nil }
-        // 二改 beta37：缓存键加入平台并升级，避免旧版本跨平台 Apple Music 匹配记录影响本平台动态封面。
-        return "v3|\(track.provider.rawValue)|\(artist)|\(album)"
+        // 二改 beta39：缓存键升级 v4，强制 Apple Music 兜底视频也走新版 3:4 H.264 转码。
+        return "v4|\(track.provider.rawValue)|\(artist)|\(album)"
     }
 
     /// A song that was not found says nothing about the rest of its album.
@@ -115,7 +115,8 @@ final class MotionCoverStore {
             return nil
         }
         let videoURL = resolved.url
-        let fileName = resolved.fileName
+        // 二改 beta39：文件名加 ls3- 前缀，绕开旧版缓存里未经重新转码的视频。
+        let fileName = "ls3-" + resolved.fileName
         let destination = directory.appendingPathComponent(fileName)
         if !FileManager.default.fileExists(atPath: destination.path) {
             let raw = directory.appendingPathComponent(fileName + ".raw")
@@ -162,10 +163,34 @@ final class MotionCoverStore {
         let started = generation
         switch try await fetcher.find(track) {
         case .video(let albumID, let playlist):
-            let name = "\(albumID).mp4"
+            // 二改 beta39：Apple Music 兜底视频同样转成干净的 3:4 H.264，并使用新缓存文件名。
+            let name = "ls3-\(albumID).mp4"
             let url = directory.appendingPathComponent(name)
             if !FileManager.default.fileExists(atPath: url.path) {
-                try await fetcher.download(playlist, to: url)
+                let raw = directory.appendingPathComponent(name + ".raw")
+                try? FileManager.default.removeItem(at: raw)
+                do {
+                    try await fetcher.download(playlist, to: raw)
+                    #if os(iOS)
+                    if let normalized = await MotionCoverVideoNormalizer.ensureThreeByFour(source: raw, destination: url) {
+                        if normalized.path != url.path {
+                            try? FileManager.default.removeItem(at: url)
+                            try FileManager.default.moveItem(at: normalized, to: url)
+                        }
+                    } else {
+                        RunLog.warning(.playback, "Apple Music 动态封面转码失败，使用原始视频")
+                        try? FileManager.default.removeItem(at: url)
+                        try FileManager.default.moveItem(at: raw, to: url)
+                    }
+                    #else
+                    try? FileManager.default.removeItem(at: url)
+                    try FileManager.default.moveItem(at: raw, to: url)
+                    #endif
+                    try? FileManager.default.removeItem(at: raw)
+                } catch {
+                    try? FileManager.default.removeItem(at: raw)
+                    throw error
+                }
             }
             // Cleared meanwhile: leave nothing behind.
             guard generation == started else {

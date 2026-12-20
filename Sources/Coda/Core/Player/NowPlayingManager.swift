@@ -30,6 +30,9 @@ final class NowPlayingManager {
     /// 直接保留 NowPlayingManager 刚下载的原始封面，避免实时活动重复下载或拿不到图。
     private var artworkTrackID: Int?
     private var latestArtworkImage: UIImage?
+    // 二改 beta39：保留当前已发布的 3:4 锁屏素材，避免进度/歌词刷新时丢失。
+    private var preparedAnimatedArtwork: Any?
+    private var preparedAnimatedArtworkTrackID: Int?
     func latestArtwork(for trackID: Int) -> UIImage? {
         guard artworkTrackID == trackID else { return nil }
         return latestArtworkImage
@@ -170,7 +173,7 @@ final class NowPlayingManager {
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in
-                self?.prepareAnimatedArtwork(for: self?.player?.currentTrack)
+                self?.prepareArtwork(for: self?.player?.currentTrack)
             }
             .store(in: &playbackStateCancellables)
     }
@@ -276,157 +279,155 @@ final class NowPlayingManager {
         // 必须先拿到方图，再把「方图 + 3:4 全屏封面」在同一次 nowPlayingInfo 写入里
         // 原子发布，否则缺少 MPMediaItemPropertyArtwork 时 iOS 26 只显示圆角卡片，
         // 不会进入全屏封面效果。
-        prepareAnimatedArtwork(for: track, keepExisting: true)
+        prepareArtwork(for: track)
     }
 
-    /// 加载方图封面并更新 NowPlaying；若 3:4 全屏封面已存在则不单独写回，
-    /// 等调用方把新方图和新的 3:4 封面一起原子提交。
-    private func loadAndApplySquareArtwork(for track: Track) async {
-        guard let pic = track.album.picUrl, !pic.isEmpty,
-              let url = pic.resizedImageURL(1600) ?? URL(string: pic) else { return }
-        guard let image = await ImageCache.shared.image(for: url),
-              !Task.isCancelled else { return }
-        guard player?.currentTrack?.id == track.id else { return }
-        latestArtworkImage = image
-        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-        var shouldPublish = true
-        #if os(iOS) && compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            shouldPublish = info[MPNowPlayingInfoProperty3x4AnimatedArtwork] == nil
-        }
-        #endif
-        if shouldPublish {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        }
-    }
-
-    /// 二改：iOS 26 锁屏全屏封面。无论是否有动态封面，都给系统提供一份
-    /// 3:4 的 `MPMediaItemAnimatedArtwork`（封面 aspect-fill 满屏铺满），
-    /// 这样锁屏上点封面即可进入系统全屏封面；匹配到动态封面后换成动态视频。
-    private func prepareAnimatedArtwork(for track: Track?, keepExisting: Bool = false) {
+    /// 二改 beta39：锁屏 3:4 封面（静态/动态）一次性准备并原子发布。
+    /// 预览图必须在发布前算好：系统来要预览时直接返回内存里的图，
+    /// 不在锁屏瞬间做取帧/合成，避免系统等预览超时后一直显示静态封面。
+    private func prepareArtwork(for track: Track?) {
         artworkTask?.cancel()
         artworkTask = nil
         motionTask?.cancel()
         motionTask = nil
-        #if os(iOS) && compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            if !keepExisting {
-                info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-            }
-        }
-        #endif
         guard let track else { return }
-        let trackID = track.id
         artworkTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.loadAndApplySquareArtwork(for: track)
-            guard !Task.isCancelled, self.player?.currentTrack?.id == trackID else { return }
-            self.startAnimatedArtwork(for: track)
+            await self?.prepareAndPublishArtwork(for: track)
         }
     }
 
-    private func startAnimatedArtwork(for track: Track) {
-        #if os(iOS) && compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            // 二改 beta36：关闭动态封面时直接发布静态 3:4 全屏封面。
-            guard SettingsManager.shared.motionCoverEnabled else {
-                if let pic = track.album.picUrl, !pic.isEmpty {
-                    applyAnimatedArtwork(track: track, videoURL: nil)
-                }
-                return
-            }
-            // 已有缓存视频时直接发布动态封面。
-            if let cachedVideo = MotionCoverStore.shared.cached(for: track) {
-                applyAnimatedArtwork(track: track, videoURL: cachedVideo)
-                return
-            }
-            // 二改 beta38：查动态封面期间不再先写静态 3:4 的 animated artwork。
-            // iOS 26 会锁住第一次拿到的 3:4 封面预览，后续再替换成动态视频时仍只显示静态封面；
-            // 等动态视频（当前平台优先，其他平台兜底，最后 Apple Music）拿到后再一次性发布，只有确实没有动态封面才回退静态。
-            let trackID = track.id
-            motionTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                let sourceURL = await MotionCoverStore.shared.video(for: track)
-                guard !Task.isCancelled, self.player?.currentTrack?.id == trackID else { return }
-                if let sourceURL {
-                    self.applyAnimatedArtwork(track: track, videoURL: sourceURL)
-                } else if let pic = track.album.picUrl, !pic.isEmpty {
-                    self.applyAnimatedArtwork(track: track, videoURL: nil)
-                }
-            }
-        }
-        #endif
-    }
-
-    #if os(iOS) && compiler(>=6.2)
-    @available(iOS 26.0, *)
-    private func applyAnimatedArtwork(track: Track, videoURL: URL?) {
-        if let current = player?.currentTrack, current.id != track.id { return }
-        guard MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) else { return }
-        let videoURL = videoURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+    private func prepareAndPublishArtwork(for track: Track) async {
+        let trackID = track.id
         let picURL: URL? = track.album.picUrl.flatMap { raw in
             guard !raw.isEmpty else { return nil }
             return raw.resizedImageURL(1600) ?? URL(string: raw)
         }
-        guard videoURL != nil || picURL != nil else { return }
 
-        let artworkID: String
-        if let videoURL {
-            artworkID = "lyra.motion.original3x4v10." + videoURL.deletingPathExtension().lastPathComponent
-        } else {
-            artworkID = "lyra.static.fullbleed3x4v10." + String(track.id)
+        // 1. 先加载方图封面（也供实时活动取用）。
+        var squareImage: UIImage?
+        if let picURL {
+            squareImage = await ImageCache.shared.image(for: picURL)
+        }
+        guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
+        if let squareImage {
+            latestArtworkImage = squareImage
         }
 
-        // 二改 beta11：恢复之前用户认可的满屏封面效果——封面铺满 3:4 画布，
-        // 不再缩进安全区或加内部模糊上下边。
-        let safeWidthFraction = Self.artworkSafeWidthFraction()
-        let artwork = MPMediaItemAnimatedArtwork(
-            artworkID: artworkID,
-            previewImageRequestHandler: { requestedSize in
+        // 2. 动态封面视频：当前平台优先 → 其他平台兜底 → Apple Music。
+        var videoURL: URL?
+        if SettingsManager.shared.motionCoverEnabled {
+            videoURL = await MotionCoverStore.shared.video(for: track)
+        }
+        guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
+        if let candidate = videoURL, !FileManager.default.fileExists(atPath: candidate.path) {
+            videoURL = nil
+        }
+
+        // 3. 3:4 锁屏素材：有视频就用视频首帧做预览；只有确实没有视频才静态兜底。
+        var animatedEntry: Any?
+        var previewDescription = ""
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            if MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+                let target = CGSize(width: 1080, height: 1440)
+                var previewImage: UIImage?
+                var resolvedVideoURL: URL?
                 if let videoURL {
-                    return await Self.previewFrame(of: videoURL, matching: requestedSize, safeWidthFraction: safeWidthFraction)
+                    previewImage = await Self.previewFrame(of: videoURL, targetSize: target)
+                    if previewImage != nil {
+                        resolvedVideoURL = videoURL
+                        previewDescription = "动态 1080x1440"
+                    }
                 }
-                guard let picURL else { return nil }
-                return await Self.staticPreviewFrame(of: picURL, matching: requestedSize, safeWidthFraction: safeWidthFraction)
-            },
+                if previewImage == nil, let squareImage {
+                    previewImage = ThreeFourArtwork.compose(image: squareImage, targetSize: target, safeWidthFraction: 1.0)
+                    previewDescription = "静态 1080x1440"
+                }
+                if previewImage == nil, let picURL, let image = await ImageCache.shared.image(for: picURL) {
+                    latestArtworkImage = image
+                    previewImage = ThreeFourArtwork.compose(image: image, targetSize: target, safeWidthFraction: 1.0)
+                    previewDescription = "静态 1080x1440"
+                }
+                guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
+                if let previewImage {
+                    let artwork = Self.makeAnimatedArtwork(track: track,
+                                                           videoURL: resolvedVideoURL,
+                                                           previewImage: previewImage)
+                    preparedAnimatedArtwork = artwork
+                    preparedAnimatedArtworkTrackID = trackID
+                    animatedEntry = artwork
+                }
+            }
+        }
+        #endif
+
+        // 4. 同一次写入里同时提交方图与 3:4 全屏封面，避免先写方图把锁屏踢回卡片态。
+        if let squareImage {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: squareImage.size) { _ in squareImage }
+        }
+        if let animatedEntry {
+            #if os(iOS) && compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = animatedEntry
+            }
+            #endif
+        }
+        let playing = player?.isPlaying ?? true
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
+        if animatedEntry != nil {
+            RunLog.info(.playback, "已发布锁屏全屏封面（\(previewDescription)）：\(track.name)")
+        } else if squareImage != nil {
+            RunLog.info(.playback, "已发布锁屏方图封面：\(track.name)")
+        }
+    }
+
+    #if os(iOS) && compiler(>=6.2)
+    /// 在发布 nowPlayingInfo 之前就把首帧和 3:4 排版算好，系统请求预览时同步返回。
+    @available(iOS 26.0, *)
+    private static func previewFrame(of url: URL, targetSize: CGSize) async -> UIImage? {
+        let asset = AVURLAsset(url: url)
+        let strict = AVAssetImageGenerator(asset: asset)
+        strict.appliesPreferredTrackTransform = true
+        strict.maximumSize = CGSize(width: 1440, height: 1920)
+        strict.requestedTimeToleranceBefore = .zero
+        strict.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
+        var frame: UIImage?
+        if let result = try? await strict.image(at: .zero) {
+            frame = UIImage(cgImage: result.image)
+        } else {
+            let relaxed = AVAssetImageGenerator(asset: asset)
+            relaxed.appliesPreferredTrackTransform = true
+            relaxed.maximumSize = CGSize(width: 1440, height: 1920)
+            if let result = try? await relaxed.image(at: .zero) {
+                frame = UIImage(cgImage: result.image)
+            }
+        }
+        guard let frame else { return nil }
+        return ThreeFourArtwork.compose(image: frame, targetSize: targetSize, safeWidthFraction: 1.0)
+    }
+
+    @available(iOS 26.0, *)
+    private static func makeAnimatedArtwork(track: Track,
+                                            videoURL: URL?,
+                                            previewImage: UIImage) -> MPMediaItemAnimatedArtwork {
+        let artworkID: String
+        if let videoURL {
+            artworkID = "lyra.motion.lockscreen3x4v11." + videoURL.deletingPathExtension().lastPathComponent
+        } else {
+            artworkID = "lyra.static.lockscreen3x4v11." + String(track.id)
+        }
+        let fileURL = videoURL
+        return MPMediaItemAnimatedArtwork(
+            artworkID: artworkID,
+            previewImageRequestHandler: { _ in previewImage },
             videoAssetFileURLRequestHandler: { _ in
-                guard let videoURL else { return nil }
-                // 二改 beta37：直接返回已规整为 3:4 的本地 mp4 文件（本平台动态封面或 Apple Music 原始动态封面）。
-                return FileManager.default.fileExists(atPath: videoURL.path) ? videoURL : nil
+                guard let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+                RunLog.info(.playback, "锁屏读取动态封面视频：\(fileURL.lastPathComponent)")
+                return fileURL
             }
         )
-        info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = artwork
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        RunLog.info(.playback, videoURL == nil
-            ? "已启用锁屏全屏封面（静态 3:4 满屏铺满）: \(track.name)"
-            : "已启用锁屏全屏动态封面（3:4 满屏铺满）: \(videoURL!.lastPathComponent)")
-    }
-
-    /// 满屏封面模式：ThreeFourArtwork 内部直接 aspect-fill 铺满画布。
-    private static func artworkSafeWidthFraction() -> CGFloat {
-        1.0
-    }
-
-    /// 动态封面的首帧（3:4 安全居中，与视频画面一致）。
-    private static func previewFrame(of url: URL, matching size: CGSize, safeWidthFraction: CGFloat) async -> UIImage? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 2880, height: 2880)
-        guard let result = try? await generator.image(at: .zero) else { return nil }
-        let frame = UIImage(cgImage: result.image)
-        return ThreeFourArtwork.compose(image: frame,
-                                        targetSize: ThreeFourArtwork.targetSize(for: size),
-                                        safeWidthFraction: safeWidthFraction)
-    }
-
-    /// 静态封面：3:4 画布模糊铺底，完整封面居中放进安全区，左右内容不再超出屏幕。
-    @MainActor
-    private static func staticPreviewFrame(of url: URL, matching size: CGSize, safeWidthFraction: CGFloat) async -> UIImage? {
-        guard let image = await ImageCache.shared.image(for: url) else { return nil }
-        return ThreeFourArtwork.compose(image: image,
-                                        targetSize: ThreeFourArtwork.targetSize(for: size),
-                                        safeWidthFraction: safeWidthFraction)
     }
     #endif
 
