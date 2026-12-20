@@ -44,7 +44,8 @@ final class MotionCoverStore {
     static func albumKey(_ track: Track) -> String? {
         let album = RecordingMatcher.normalized(track.album.name)
         guard !album.isEmpty, let artist = track.artists.first.map({ RecordingArtistName.key($0.name) }), !artist.isEmpty else { return nil }
-        return "\(artist)|\(album)"
+        // 二改 beta36：缓存键升级，确保旧版只查 Apple Music、没查到动态封面的记录会重新尝试网易云动态封面。
+        return "v2|\(artist)|\(album)"
     }
 
     /// A song that was not found says nothing about the rest of its album.
@@ -86,6 +87,50 @@ final class MotionCoverStore {
 
     private func load(_ track: Track, album: String, song: String) async throws -> URL? {
         let started = generation
+        // 二改 beta36：网易云歌曲优先使用网易云自己的动态封面，失败或没有时再回退 Apple Music。
+        if track.provider == .netease {
+            let musicU = MusicProvider.netease.platform.sessionCredentials["MUSIC_U"]
+            if let musicU, !musicU.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let videoURL = await fetcher.netEaseVideo(for: track, musicU: musicU) {
+                let name = "netease-\(track.id).mp4"
+                let destination = directory.appendingPathComponent(name)
+                if !FileManager.default.fileExists(atPath: destination.path) {
+                    let raw = directory.appendingPathComponent(name + ".raw")
+                    do {
+                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                        try? FileManager.default.removeItem(at: raw)
+                        try await fetcher.downloadDirect(videoURL, to: raw)
+                        #if os(iOS)
+                        guard let normalized = await MotionCoverVideoNormalizer.ensureThreeByFour(source: raw, destination: destination) else {
+                            try? FileManager.default.removeItem(at: raw)
+                            throw MotionCoverStore.Failure.unusablePlaylist
+                        }
+                        if normalized.path != destination.path {
+                            try? FileManager.default.moveItem(at: normalized, to: destination)
+                        }
+                        #else
+                        try? FileManager.default.removeItem(at: destination)
+                        try FileManager.default.moveItem(at: raw, to: destination)
+                        #endif
+                        try? FileManager.default.removeItem(at: raw)
+                    } catch {
+                        try? FileManager.default.removeItem(at: raw)
+                        RunLog.warning(.playback, "网易云动态封面下载失败：\(RunLog.describe(error))")
+                    }
+                }
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    guard generation == started else {
+                        try? FileManager.default.removeItem(at: destination)
+                        return nil
+                    }
+                    entries[album] = Entry(file: name, matched: true, checkedAt: now())
+                    trim(keeping: name)
+                    save()
+                    RunLog.info(.playback, "已匹配动态封面（网易云歌曲 \(track.id)）")
+                    return destination
+                }
+            }
+        }
         switch try await fetcher.find(track) {
         case .video(let albumID, let playlist):
             let name = "\(albumID).mp4"
@@ -192,6 +237,23 @@ struct MotionCoverFetcher: Sendable {
             },
             albumPage: { id in try await page("album/\(id)") }
         ).find(track)
+    }
+
+    func netEaseVideo(for track: Track, musicU: String) async -> URL? {
+        await NetEaseDynamicCover.videoURL(for: track, musicU: musicU, session: session)
+    }
+
+    func downloadDirect(_ url: URL, to destination: URL) async throws {
+        let (file, response) = try await session.download(from: url)
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw MotionCoverStore.Failure.badResponse
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 1024, size <= MotionCoverStore.maximumFileBytes else { throw MotionCoverStore.Failure.tooLarge }
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: destination)
+        try FileManager.default.moveItem(at: file, to: destination)
     }
 
     private func page(_ path: String, query: [URLQueryItem] = []) async throws -> String {
