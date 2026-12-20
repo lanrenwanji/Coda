@@ -15,9 +15,12 @@ enum PlatformDynamicCover {
     }
 
     static func nativeKey(for track: Track) -> String? {
-        guard track.id > 0 else { return nil }
-        // 二改 beta42：缓存键升级 v5，强制重新下载并用 .mp4 临时文件走 3:4 规整。
-        return "native|v5|\(track.provider.rawValue)|\(track.id)"
+        // 二改 beta43：Apple Music 曲目 ID 是负数（例如 -31885343078558814），
+        // 之前 guard track.id > 0 直接把它们挡在跨平台动态封面搜索之外，
+        // 导致《声音的隐喻》这类 Apple Music 曲目永远只能走保底/Apple Music 兜底。
+        // 这里不再要求 ID 为正，跨平台匹配只依赖歌名 + 歌手。
+        guard track.id != 0 else { return nil }
+        return "native|v6|\(track.provider.rawValue)|\(track.id)"
     }
 
     static func candidateScore(track: Track, candidateName: String, candidateArtist: String) -> Int {

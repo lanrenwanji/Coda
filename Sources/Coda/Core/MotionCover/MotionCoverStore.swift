@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// Motion covers on disk, and what is known about the albums that have none.
@@ -45,13 +46,13 @@ final class MotionCoverStore {
     static func albumKey(_ track: Track) -> String? {
         let album = RecordingMatcher.normalized(track.album.name)
         guard let artist = track.artists.first.map({ RecordingArtistName.key($0.name) }), !artist.isEmpty else { return nil }
-        // 二改 beta41：缓存键升级 v6；没有专辑名时也不能直接放弃，改用歌名+曲目 ID 做单曲匹配。
+        // 二改 beta43：缓存键升级 v8；没有专辑名时也不能直接放弃，改用歌名+曲目 ID 做单曲匹配。
         if !album.isEmpty {
-            return "v7|\(track.provider.rawValue)|\(artist)|\(album)"
+            return "v8|\(track.provider.rawValue)|\(artist)|\(album)"
         }
         let title = RecordingMatcher.normalized(track.name)
         guard !title.isEmpty else { return nil }
-        return "v7song|\(track.provider.rawValue)|\(artist)|\(title)|\(track.id)"
+        return "v8song|\(track.provider.rawValue)|\(artist)|\(title)|\(track.id)"
     }
 
     /// A song that was not found says nothing about the rest of its album.
@@ -63,18 +64,37 @@ final class MotionCoverStore {
     func cached(for track: Track) -> URL? {
         if let native = PlatformDynamicCover.nativeKey(for: track), let file = entries[native]?.file {
             let url = directory.appendingPathComponent(file)
-            if FileManager.default.fileExists(atPath: url.path) { return url }
+            if Self.hasUsableFile(url) { return url }
         }
         guard let key = Self.albumKey(track), let file = entries[key]?.file else { return nil }
         let url = directory.appendingPathComponent(file)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        return Self.hasUsableFile(url) ? url : nil
+    }
+
+    private nonisolated static func hasUsableFile(_ url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value else {
+            return false
+        }
+        return size > 1_024
+    }
+
+    /// 二改 beta43：缓存文件没有视频轨/时长无效时删掉并清掉索引，避免播放页永远拿到坏文件。
+    private func discardBrokenCache(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        entries = entries.filter { $0.value.file != url.lastPathComponent }
+        save()
     }
 
     /// The video for the song, matched and downloaded when needed.
     func video(for track: Track) async -> URL? {
         if let url = cached(for: track) {
-            try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
-            return url
+            if await MotionCoverVideoCheck.isPlayable(url) {
+                try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
+                return url
+            }
+            RunLog.warning(.playback, "动态封面缓存无视频轨，重新匹配：\(track.name)")
+            discardBrokenCache(url)
         }
         // 二改 beta40：先匹配当前平台动态封面，没有时自动匹配其他平台原生动态封面，最后回退 Apple Music。
         if let nativeKey = PlatformDynamicCover.nativeKey(for: track), !isCurrent(entries[nativeKey]) {
@@ -127,7 +147,7 @@ final class MotionCoverStore {
         }
         let videoURL = resolved.url
         // 二改 beta40：文件名加 ls4- 前缀，绕开旧版缓存里的历史视频。
-        let fileName = "ls5-" + resolved.fileName
+        let fileName = "ls6-" + resolved.fileName
         let destination = directory.appendingPathComponent(fileName)
         if !FileManager.default.fileExists(atPath: destination.path) {
             // 二改 beta42：AVURLAsset 靠文件扩展名识别容器，临时文件必须保留 .mp4，否则会报“没有视频轨”。
@@ -156,8 +176,10 @@ final class MotionCoverStore {
                 throw error
             }
         }
-        guard FileManager.default.fileExists(atPath: destination.path) else {
-            throw MotionCoverStore.Failure.badResponse
+        guard FileManager.default.fileExists(atPath: destination.path),
+              await MotionCoverVideoCheck.isPlayable(destination) else {
+            try? FileManager.default.removeItem(at: destination)
+            throw MotionCoverStore.Failure.unusablePlaylist
         }
         guard generation == started else {
             try? FileManager.default.removeItem(at: destination)
@@ -176,7 +198,7 @@ final class MotionCoverStore {
         switch try await fetcher.find(track) {
         case .video(let albumID, let playlist):
             // 二改 beta40：Apple Music 兜底视频同样使用新缓存文件名。
-            let name = "ls5-\(albumID).mp4"
+            let name = "ls6-\(albumID).mp4"
             let url = directory.appendingPathComponent(name)
             if !FileManager.default.fileExists(atPath: url.path) {
                 // 二改 beta42：与参考 coda-dynamic-cover 的 _raw.mp4 一致，保留 .mp4 扩展名。
@@ -191,6 +213,11 @@ final class MotionCoverStore {
                             try FileManager.default.moveItem(at: normalized, to: url)
                         }
                     } else {
+                        guard await MotionCoverVideoCheck.isPlayable(raw) else {
+                            RunLog.warning(.playback, "Apple Music 动态封面没有视频轨，丢弃：\(albumID)")
+                            try? FileManager.default.removeItem(at: raw)
+                            throw MotionCoverStore.Failure.unusablePlaylist
+                        }
                         RunLog.warning(.playback, "Apple Music 动态封面转码失败，使用原始视频")
                         try? FileManager.default.removeItem(at: url)
                         try FileManager.default.moveItem(at: raw, to: url)
@@ -204,6 +231,10 @@ final class MotionCoverStore {
                     try? FileManager.default.removeItem(at: raw)
                     throw error
                 }
+            }
+            guard await MotionCoverVideoCheck.isPlayable(url) else {
+                try? FileManager.default.removeItem(at: url)
+                throw MotionCoverStore.Failure.unusablePlaylist
             }
             // Cleared meanwhile: leave nothing behind.
             guard generation == started else {
@@ -258,6 +289,17 @@ final class MotionCoverStore {
             entries = entries.filter { $0.value.file != file.url.lastPathComponent }
             total -= file.size
         }
+    }
+}
+
+private enum MotionCoverVideoCheck {
+    static func isPlayable(_ url: URL) async -> Bool {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let duration = try? await asset.load(.duration),
+              duration.isValid, duration.seconds > 0.05,
+              (try? await track.load(.naturalSize)) != nil else { return false }
+        return true
     }
 }
 

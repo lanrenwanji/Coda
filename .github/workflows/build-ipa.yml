@@ -60,7 +60,7 @@ jobs:
           # 构建号从新版第一版（run 47）开始为 0，逐次递增。
           FIRST_BUILD_RUN=47
           BUILD_NUM=$((GITHUB_RUN_NUMBER - FIRST_BUILD_RUN))
-          if [ "$BUILD_NUM" -lt 0 ]; then BUILD_NUM=53; fi
+          if [ "$BUILD_NUM" -lt 0 ]; then BUILD_NUM=54; fi
           test -n "$VERSION" || { echo "读不到 MARKETING_VERSION" >&2; exit 1; }
           if [[ "$VERSION" == 0.* ]]; then
             # 二改：测试版版本显示为「0.1.8 beta1」，后续只递增 BETA_NUMBER。
