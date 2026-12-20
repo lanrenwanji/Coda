@@ -70,15 +70,14 @@ final class MotionCoverStore {
             try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
             return url
         }
-        // 二改 beta37：网易云 / QQ 音乐 / 酷狗音乐只匹配自己平台的动态封面，不再跨平台使用 Apple Music。
-        if let nativeKey = PlatformDynamicCover.nativeKey(for: track) {
-            if isCurrent(entries[nativeKey]) { return nil }
+        // 二改 beta38：先匹配当前平台动态封面，没有时自动匹配其他平台原生动态封面，最后回退 Apple Music。
+        if let nativeKey = PlatformDynamicCover.nativeKey(for: track), !isCurrent(entries[nativeKey]) {
             if let failed = failures[nativeKey], now().timeIntervalSince(failed) < Self.failureLifetime { return nil }
             let task = inflight[nativeKey] ?? Task { try await self.loadNative(track, key: nativeKey) }
             inflight[nativeKey] = task
             defer { if inflight[nativeKey] == task { inflight[nativeKey] = nil } }
             do {
-                return try await task.value
+                if let url = try await task.value { return url }
             } catch {
                 failures[nativeKey] = now()
                 RunLog.warning(.playback, "\(track.provider.rawValue) 动态封面查找失败：\(RunLog.describe(error))")
@@ -105,17 +104,18 @@ final class MotionCoverStore {
         }
     }
 
-    /// 下载本平台动态封面并规整为 3:4；返回 nil 表示该平台明确没有动态封面。
+    /// 下载当前平台或其他平台匹配到的动态封面并规整为 3:4；返回 nil 表示所有原生平台都没有。
     private func loadNative(_ track: Track, key: String) async throws -> URL? {
         let started = generation
-        guard let fileName = PlatformDynamicCover.nativeFileName(for: track) else { return nil }
-        guard let videoURL = try await fetcher.nativeVideoURL(for: track) else {
+        guard let resolved = try await fetcher.resolveNativeVideo(for: track) else {
             guard generation == started else { return nil }
             entries[key] = Entry(file: nil, matched: true, checkedAt: now())
             save()
-            RunLog.info(.playback, "\(track.provider.rawValue) 没有本平台动态封面：\(track.name)")
+            RunLog.info(.playback, "各原生平台均无动态封面：\(track.name)")
             return nil
         }
+        let videoURL = resolved.url
+        let fileName = resolved.fileName
         let destination = directory.appendingPathComponent(fileName)
         if !FileManager.default.fileExists(atPath: destination.path) {
             let raw = directory.appendingPathComponent(fileName + ".raw")
@@ -153,11 +153,11 @@ final class MotionCoverStore {
         entries[key] = Entry(file: fileName, matched: true, checkedAt: now())
         trim(keeping: fileName)
         save()
-        RunLog.info(.playback, "已匹配动态封面（\(track.provider.rawValue) 本平台：\(track.name)）")
+        RunLog.info(.playback, "已匹配动态封面（\(resolved.sourceName)）：\(track.name)")
         return destination
     }
 
-    /// 没有本平台动态封面的平台（汽水、波点及其他插件平台）沿用 Apple Music 匹配。
+    /// 当前平台没有动态封面时，Apple Music 作为最后的兜底匹配。
     private func load(_ track: Track, album: String, song: String) async throws -> URL? {
         let started = generation
         switch try await fetcher.find(track) {
@@ -268,8 +268,8 @@ struct MotionCoverFetcher: Sendable {
         ).find(track)
     }
 
-    func nativeVideoURL(for track: Track) async throws -> URL? {
-        try await PlatformDynamicCover.nativeVideoURL(for: track, session: session)
+    func resolveNativeVideo(for track: Track) async throws -> PlatformDynamicCover.ResolvedVideo? {
+        try await PlatformDynamicCover.resolveNativeVideo(for: track, session: session)
     }
 
     func downloadDirect(_ url: URL, to destination: URL) async throws {

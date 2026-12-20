@@ -1,1 +1,1 @@
-2026-12-20 beta37 per-platform-native-dynamic-covers
+2026-12-20 beta38 per-platform-fallback-dynamic-covers

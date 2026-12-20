@@ -516,7 +516,7 @@
 "实验性功能" = "Experimental";
 "每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。" = "About 10 MB of video per album, downloaded once and never in Low Data Mode. The still cover shows when there is no match.";
 "动态封面" = "Motion Covers";
-"网易云、QQ 音乐、酷狗音乐使用各自平台的动态封面，汽水与波点在 Apple Music 网页匹配；在播放页大封面和锁屏全屏封面中显示" = "NetEase Cloud Music, QQ Music and KuGou use their own motion artwork; Qishui and Bodian match on Apple Music. Shown on the player and full-screen lock screen cover";
+"优先使用当前平台自己的动态封面，没有时自动匹配其他平台的动态封面，最后回退 Apple Music；在播放页大封面和锁屏全屏封面中显示" = "Uses the current platform's own motion artwork first, then matches other platforms, and falls back to Apple Music. Shown on the player and full-screen lock screen cover";
 "播放页常亮" = "Keep Screen On in Player";
 "停留在播放页时屏幕不会自动锁定" = "The screen won't auto-lock while the player is open";
 "允许与其他应用同时播放" = "Play Alongside Other Apps";

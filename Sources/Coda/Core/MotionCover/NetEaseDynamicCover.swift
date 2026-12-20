@@ -2,50 +2,128 @@ import CryptoKit
 import Foundation
 import AVFoundation
 
-/// 二改 beta37：各平台优先查询本平台自己的动态封面。
+/// 二改 beta38：先查当前平台自己的动态封面，没有时再依次匹配其他平台的原生动态封面，
+/// 最后再由播放层回退 Apple Music。
 /// - 网易云：游客身份 `MUSIC_A` + 公开 `/api/songplay/dynamic-cover`
 /// - QQ 音乐：专辑详情 `dynamicCoverVid` + `music.stream.MvUrlProxy.GetMvUrls`
 /// - 酷狗音乐：`/v2/album/audio` 动态封面接口（标准版签名）
 enum PlatformDynamicCover {
+    struct ResolvedVideo {
+        let url: URL
+        let fileName: String
+        let sourceName: String
+    }
+
     static func nativeKey(for track: Track) -> String? {
-        switch track.provider {
-        case .netease:
-            return track.id > 0 ? "native|v1|netease|\(track.id)" : nil
-        case .qq:
-            guard let albumMID = QQDynamicCover.albumMID(for: track) else { return nil }
-            return "native|v1|qq|\(albumMID)"
-        case .kugou:
-            guard let albumAudioID = KugouDynamicCover.albumAudioID(for: track) else { return nil }
-            return "native|v1|kugou|\(albumAudioID)"
-        default:
-            return nil
-        }
+        guard track.id > 0 else { return nil }
+        // 二改 beta38：缓存键升级 v2，旧版“当前平台没有动态封面”的缓存需要重新走跨平台匹配。
+        return "native|v2|\(track.provider.rawValue)|\(track.id)"
     }
 
-    static func nativeFileName(for track: Track) -> String? {
-        switch track.provider {
-        case .netease:
-            return track.id > 0 ? "netease-\(track.id).mp4" : nil
-        case .qq:
-            guard let albumMID = QQDynamicCover.albumMID(for: track) else { return nil }
-            return "qq-\(albumMID).mp4"
-        case .kugou:
-            guard let albumAudioID = KugouDynamicCover.albumAudioID(for: track) else { return nil }
-            return "kugou-\(albumAudioID).mp4"
-        default:
-            return nil
+    static func candidateScore(track: Track, candidateName: String, candidateArtist: String) -> Int {
+        let targetName = RecordingMatcher.normalized(track.name)
+        let normalizedCandidate = RecordingMatcher.normalized(candidateName)
+        guard !targetName.isEmpty, !normalizedCandidate.isEmpty else { return 0 }
+        var score: Int
+        if targetName == normalizedCandidate {
+            score = 100
+        } else if normalizedCandidate.contains(targetName) || targetName.contains(normalizedCandidate) {
+            score = 60
+        } else {
+            return 0
         }
+        let targetArtist = RecordingMatcher.normalized(track.artists.first?.name ?? track.artistNames)
+        let normalizedArtist = RecordingMatcher.normalized(candidateArtist)
+        if !targetArtist.isEmpty, !normalizedArtist.isEmpty {
+            if normalizedArtist.contains(targetArtist) || targetArtist.contains(normalizedArtist) {
+                score += 30
+            } else {
+                score -= 20
+            }
+        }
+        return score
     }
 
-    /// 返回本平台动态封面地址；nil 表示本平台明确没有该歌曲/专辑的动态封面，抛错表示临时失败可稍后重试。
-    static func nativeVideoURL(for track: Track, session: URLSession) async throws -> URL? {
-        switch track.provider {
-        case .netease:
-            return try await NetEaseDynamicCover.videoURL(for: track, session: session)
+    private static func searchKeyword(for track: Track) -> String {
+        let artist = track.artists.first?.name ?? track.artistNames
+        return "\(track.name) \(artist)".trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 返回动态封面（优先当前平台，其次其他平台）；nil 表示所有平台都明确没有，抛错表示临时失败可稍后重试。
+    static func resolveNativeVideo(for track: Track, session: URLSession) async throws -> ResolvedVideo? {
+        var hadError = false
+        let own = track.provider
+
+        // 1. 当前平台自己的动态封面
+        do {
+            switch own {
+            case .netease:
+                if let url = try await NetEaseDynamicCover.videoURL(for: track, session: session) {
+                    return ResolvedVideo(url: url, fileName: "netease-\(track.id).mp4", sourceName: "网易云")
+                }
+            case .qq:
+                if let mid = QQDynamicCover.albumMID(for: track),
+                   let url = try await QQDynamicCover.videoURL(albumMID: mid, session: session) {
+                    return ResolvedVideo(url: url, fileName: "qq-\(mid).mp4", sourceName: "QQ音乐")
+                }
+            case .kugou:
+                if let audioID = KugouDynamicCover.albumAudioID(for: track),
+                   let url = try await KugouDynamicCover.videoURL(albumAudioID: audioID, albumID: KugouDynamicCover.albumID(for: track), session: session) {
+                    return ResolvedVideo(url: url, fileName: "kugou-\(audioID).mp4", sourceName: "酷狗")
+                }
+            default:
+                break
+            }
+        } catch {
+            hadError = true
+            RunLog.info(.playback, "\(own.rawValue) 本平台动态封面查询失败：\(RunLog.describe(error))")
+        }
+
+        // 2. 当前平台没有时，再从其他平台按歌名 + 歌手搜索匹配
+        var platforms: [MusicProvider] = []
+        switch own {
         case .qq:
-            return try await QQDynamicCover.videoURL(for: track, session: session)
+            if QQDynamicCover.albumMID(for: track) == nil { platforms.append(.qq) }
         case .kugou:
-            return try await KugouDynamicCover.videoURL(for: track, session: session)
+            if KugouDynamicCover.albumAudioID(for: track) == nil { platforms.append(.kugou) }
+        default:
+            break
+        }
+        for platform in [MusicProvider.netease, .qq, .kugou] where platform != own {
+            platforms.append(platform)
+        }
+        var seen = Set<MusicProvider>()
+        for platform in platforms {
+            guard seen.insert(platform).inserted else { continue }
+            do {
+                if let resolved = try await searchNativeVideo(on: platform, for: track, session: session) {
+                    return resolved
+                }
+            } catch {
+                hadError = true
+                RunLog.info(.playback, "\(platform.rawValue) 动态封面匹配失败：\(RunLog.describe(error))")
+            }
+        }
+        if hadError { throw URLError(.badServerResponse) }
+        return nil
+    }
+
+    private static func searchNativeVideo(on platform: MusicProvider, for track: Track, session: URLSession) async throws -> ResolvedVideo? {
+        let keyword = searchKeyword(for: track)
+        guard !keyword.isEmpty else { return nil }
+        switch platform {
+        case .netease:
+            guard let songID = try await NetEaseDynamicCover.searchSongID(keyword: keyword, track: track, session: session),
+                  let url = try await NetEaseDynamicCover.videoURL(songID: songID, session: session) else { return nil }
+            return ResolvedVideo(url: url, fileName: "netease-\(songID).mp4", sourceName: "网易云")
+        case .qq:
+            guard let albumMID = try await QQDynamicCover.searchAlbumMID(keyword: keyword, track: track, session: session),
+                  let url = try await QQDynamicCover.videoURL(albumMID: albumMID, session: session) else { return nil }
+            return ResolvedVideo(url: url, fileName: "qq-\(albumMID).mp4", sourceName: "QQ音乐")
+        case .kugou:
+            guard let audioID = try await KugouDynamicCover.searchAlbumAudioID(keyword: keyword, track: track, session: session),
+                  let url = try await KugouDynamicCover.videoURL(albumAudioID: audioID, albumID: nil, session: session) else { return nil }
+            return ResolvedVideo(url: url, fileName: "kugou-\(audioID).mp4", sourceName: "酷狗")
         default:
             return nil
         }
@@ -61,7 +139,58 @@ enum NetEaseDynamicCover {
 
     static func videoURL(for track: Track, session: URLSession) async throws -> URL? {
         guard track.provider == .netease, track.id > 0 else { return nil }
-        let songID = String(track.id)
+        return try await videoURL(songID: String(track.id), session: session)
+    }
+
+    /// 按歌名 + 歌手搜索网易云歌曲，返回匹配度最高的歌曲 ID。
+    static func searchSongID(keyword: String, track: Track, session: URLSession) async throws -> String? {
+        guard var components = URLComponents(string: "https://music.163.com/api/search/get/web") else { return nil }
+        components.queryItems = [
+            URLQueryItem(name: "s", value: keyword),
+            URLQueryItem(name: "type", value: "1"),
+            URLQueryItem(name: "limit", value: "5"),
+            URLQueryItem(name: "offset", value: "0"),
+        ]
+        guard let url = components.url else { return nil }
+        guard let token = await NetEaseGuestSession.shared.musicA(session: session) else {
+            throw URLError(.userAuthenticationRequired)
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 12
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        request.setValue("os=pc; MUSIC_A=\(token)", forHTTPHeaderField: "Cookie")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = json["result"] as? [String: Any],
+              let songs = result["songs"] as? [[String: Any]] else { return nil }
+        var bestID: String?
+        var bestScore = 0
+        for song in songs {
+            let idValue: String
+            if let number = song["id"] as? NSNumber {
+                idValue = String(number.int64Value)
+            } else if let text = song["id"] as? String {
+                idValue = text
+            } else {
+                continue
+            }
+            let name = song["name"] as? String ?? ""
+            let artists = (song["artists"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }.joined(separator: " ")
+            let score = PlatformDynamicCover.candidateScore(track: track, candidateName: name, candidateArtist: artists)
+            if score > bestScore {
+                bestScore = score
+                bestID = idValue
+            }
+        }
+        return bestID
+    }
+
+    static func videoURL(songID: String, session: URLSession) async throws -> URL? {
         var retried = false
         while true {
             let token = await NetEaseGuestSession.shared.musicA(session: session)
@@ -227,6 +356,47 @@ enum QQDynamicCover {
 
     static func videoURL(for track: Track, session: URLSession) async throws -> URL? {
         guard let albumMID = albumMID(for: track) else { return nil }
+        return try await videoURL(albumMID: albumMID, session: session)
+    }
+
+    static func searchAlbumMID(keyword: String, track: Track, session: URLSession) async throws -> String? {
+        guard var components = URLComponents(string: "https://c.y.qq.com/soso/fcgi-bin/search_cp") else { return nil }
+        components.queryItems = [
+            URLQueryItem(name: "w", value: keyword),
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "p", value: "1"),
+            URLQueryItem(name: "n", value: "5"),
+        ]
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 12
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dataObject = json["data"] as? [String: Any],
+              let songObject = dataObject["song"] as? [String: Any],
+              let list = songObject["list"] as? [[String: Any]] else { return nil }
+        var bestMID: String?
+        var bestScore = 0
+        for song in list {
+            guard let albumMID = song["albummid"] as? String, !albumMID.isEmpty else { continue }
+            let name = song["songname"] as? String ?? ""
+            let singers = (song["singer"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }.joined(separator: " ")
+            let score = PlatformDynamicCover.candidateScore(track: track, candidateName: name, candidateArtist: singers)
+            if score > bestScore {
+                bestScore = score
+                bestMID = albumMID
+            }
+        }
+        return bestMID
+    }
+
+    static func videoURL(albumMID: String, session: URLSession) async throws -> URL? {
         let detail = try await post([
             "comm": ["ct": 24, "cv": 0],
             "req": [
@@ -322,7 +492,7 @@ enum KugouDynamicCover {
         return nil
     }
 
-    private static func albumID(for track: Track) -> String? {
+    static func albumID(for track: Track) -> String? {
         if let value = track.platformSong?.kugou?.albumID, !value.isEmpty { return value }
         if let data = track.platformSong?.reference.pluginData {
             for key in ["kugouAlbumId", "kugouAlbumID"] {
@@ -337,8 +507,60 @@ enum KugouDynamicCover {
     }
 
     static func videoURL(for track: Track, session: URLSession) async throws -> URL? {
-        guard let audioID = albumAudioID(for: track), let audioNumber = Int64(audioID), audioNumber > 0 else { return nil }
-        let albumNumber = albumID(for: track).flatMap { Int64($0) } ?? 0
+        guard let audioID = albumAudioID(for: track) else { return nil }
+        return try await videoURL(albumAudioID: audioID, albumID: albumID(for: track), session: session)
+    }
+
+    static func searchAlbumAudioID(keyword: String, track: Track, session: URLSession) async throws -> String? {
+        guard var components = URLComponents(string: "https://songsearch.kugou.com/song_search_v2") else { return nil }
+        components.queryItems = [
+            URLQueryItem(name: "keyword", value: keyword),
+            URLQueryItem(name: "page", value: "1"),
+            URLQueryItem(name: "pagesize", value: "5"),
+            URLQueryItem(name: "platform", value: "WebFilter"),
+            URLQueryItem(name: "userid", value: "-1"),
+            URLQueryItem(name: "clientver", value: "2000"),
+            URLQueryItem(name: "iscorrection", value: "1"),
+        ]
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 12
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        let (body, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let data = json["data"] as? [String: Any],
+              let lists = data["lists"] as? [[String: Any]] else { return nil }
+        var bestID: String?
+        var bestScore = 0
+        for item in lists {
+            let idValue: String
+            if let number = item["MixSongID"] as? NSNumber {
+                idValue = String(number.int64Value)
+            } else if let text = item["MixSongID"] as? String, !text.isEmpty {
+                idValue = text
+            } else if let number = item["EMixSongID"] as? NSNumber {
+                idValue = String(number.int64Value)
+            } else {
+                continue
+            }
+            let name = item["SongName"] as? String ?? item["OriSongName"] as? String ?? ""
+            let singer = item["SingerName"] as? String ?? ""
+            let score = PlatformDynamicCover.candidateScore(track: track, candidateName: name, candidateArtist: singer)
+            if score > bestScore {
+                bestScore = score
+                bestID = idValue
+            }
+        }
+        return bestID
+    }
+
+    static func videoURL(albumAudioID audioID: String, albumID: String?, session: URLSession) async throws -> URL? {
+        guard let audioNumber = Int64(audioID), audioNumber > 0 else { return nil }
+        let albumNumber = albumID.flatMap { Int64($0) } ?? 0
         let dataJSON = albumNumber > 0
             ? "[{\"album_audio_id\":\(audioNumber),\"album_id\":\(albumNumber)}]"
             : "[{\"album_audio_id\":\(audioNumber)}]"
