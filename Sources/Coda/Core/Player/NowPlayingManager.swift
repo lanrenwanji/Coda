@@ -285,7 +285,11 @@ final class NowPlayingManager {
                     // 二改 beta34：3:4 全屏动态封面已发布后，绝不能再单独改写
                     // MPMediaItemPropertyArtwork，否则 iOS 26 会把锁屏踢出全屏封面模式，
                     // 表现为只剩静态封面、动态封面不动。只合并进 info，等下一次整包提交。
-                    if self.info[MPNowPlayingInfoProperty3x4AnimatedArtwork] == nil {
+                    var shouldPublish = true
+                    if #available(iOS 26.0, *) {
+                        shouldPublish = self.info[MPNowPlayingInfoProperty3x4AnimatedArtwork] == nil
+                    }
+                    if shouldPublish {
                         MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
                     }
                 }
