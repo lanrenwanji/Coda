@@ -619,20 +619,26 @@ enum MotionCoverVideoNormalizer {
     #if os(iOS)
     static func ensureThreeByFour(source: URL, destination: URL) async -> URL? {
         let asset = AVURLAsset(url: source)
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-              let duration = try? await asset.load(.duration), duration.isValid, duration.seconds > 0.05,
-              let naturalSize = try? await track.load(.naturalSize),
-              let preferredTransform = try? await track.load(.preferredTransform) else { return nil }
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first else {
+            RunLog.warning(.playback, "动态封面规整失败：没有视频轨")
+            return nil
+        }
+        guard let duration = try? await asset.load(.duration), duration.isValid, duration.seconds > 0.05 else {
+            RunLog.warning(.playback, "动态封面规整失败：时长无效")
+            return nil
+        }
+        guard let naturalSize = try? await track.load(.naturalSize),
+              let preferredTransform = try? await track.load(.preferredTransform) else {
+            RunLog.warning(.playback, "动态封面规整失败：读不到尺寸/变换")
+            return nil
+        }
         let transformed = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
         let sourceWidth = abs(transformed.width)
         let sourceHeight = abs(transformed.height)
         guard sourceWidth > 10, sourceHeight > 10 else { return nil }
         let ratio = sourceWidth / sourceHeight
 
-        // 二改 beta40：完全照搬参考仓库 coda-dynamic-cover 的 EnsureVideo3x4：
-        // 已经是 3:4（误差 0.02 内）的视频直接原样复制，不做二次转码；
-        // 其他比例用 AVMutableComposition（仅视频轨）+ HighestQuality 导出裁成 3:4。
-        // 之前 beta39 对 3:4 视频也强制重导，反而让部分能播的素材出现问题。
+        // 二改 beta41：已经是 3:4（误差 0.02 内）的视频直接原样复制，不做二次转码。
         if abs(ratio - 0.75) < 0.02 {
             let directory = destination.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -661,7 +667,15 @@ enum MotionCoverVideoNormalizer {
         guard let compTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
         do {
             try compTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: track, at: .zero)
+            #if os(iOS)
+            if let audio = try? await asset.loadTracks(withMediaType: .audio).first {
+                if let audioComp = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                    try? audioComp.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: audio, at: .zero)
+                }
+            }
+            #endif
         } catch {
+            RunLog.warning(.playback, "动态封面规整失败：插入视频轨失败 \(RunLog.describe(error))")
             return nil
         }
 
@@ -682,15 +696,19 @@ enum MotionCoverVideoNormalizer {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(UUID().uuidString + "-3x4.mp4")
         try? FileManager.default.removeItem(at: temporary)
-        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else { return nil }
+        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
+            RunLog.warning(.playback, "动态封面规整失败：创建导出器失败")
+            return nil
+        }
         exporter.videoComposition = videoComposition
         exporter.outputURL = temporary
         exporter.outputFileType = .mp4
+        exporter.shouldOptimizeForNetworkUse = true
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             exporter.exportAsynchronously { continuation.resume() }
         }
         guard exporter.status == .completed, FileManager.default.fileExists(atPath: temporary.path) else {
-            RunLog.warning(.playback, "动态封面 3:4 裁切导出失败（status=\(exporter.status.rawValue)）")
+            RunLog.warning(.playback, "动态封面 3:4 裁切导出失败（status=\(exporter.status.rawValue) error=\(RunLog.describe(exporter.error ?? URLError(.unknown)))）")
             try? FileManager.default.removeItem(at: temporary)
             return nil
         }

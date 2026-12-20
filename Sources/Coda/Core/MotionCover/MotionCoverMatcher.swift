@@ -21,15 +21,18 @@ struct MotionCoverMatcher: Sendable {
 
     func find(_ track: Track) async throws -> Outcome {
         let target = RecordingTarget(track: track)
-        guard !target.album.isEmpty, let artist = track.artists.first?.name, !artist.isEmpty else { return .unmatched }
+        // 二改 beta41：Apple Music 插件曲目可能没有专辑名；不再强制要求专辑名，
+        // 缺专辑时跳过专辑分支，直接用歌名 + 歌手搜索歌曲。
+        guard let artist = track.artists.first?.name, !artist.isEmpty else { return .unmatched }
         var opened = Set<String>()
         var matched = false
 
-        func open(_ ids: [String]) async throws -> Outcome? {
+        func open(_ ids: [String], allowAnyRelease: Bool) async throws -> Outcome? {
             for id in ids where opened.count < Self.pageLimit && opened.insert(id).inserted {
                 try Task.checkCancellation()
                 guard let album = AppleMusicPage.album(try await albumPage(id)),
-                      Self.accepts(album, track: track, target: target) else { continue }
+                      (allowAnyRelease ? Self.acceptsSong(album, track: track, target: target)
+                                       : Self.accepts(album, track: track, target: target)) else { continue }
                 matched = true
                 if let playlist = album.tallVideo ?? album.squareVideo { return .video(albumID: album.id, playlist: playlist) }
             }
@@ -37,22 +40,28 @@ struct MotionCoverMatcher: Sendable {
         }
 
         // By album first: its own page settles both questions at once.
-        if let hits = AppleMusicPage.search(try await searchPage("\(track.album.name) \(artist)")) {
+        if !target.album.isEmpty,
+           let hits = AppleMusicPage.search(try await searchPage("\(track.album.name) \(artist)")) {
             let albums = hits.albums.filter {
                 Self.sameRelease($0.title, track.album.name) && RecordingMatcher.creditsMainArtist($0.artists, target: target)
             }
             // "Midnights" before "Midnights (3am Edition)", whose cover differs.
             let exact = albums.filter { Self.exactTitle($0.title, track.album.name) }
-            if let found = try await open((exact.isEmpty ? albums : exact).map(\.id)) { return found }
+            if let found = try await open((exact.isEmpty ? albums : exact).map(\.id), allowAnyRelease: false) { return found }
         }
         if matched { return .noVideo }
         // Compilations and albums filed under another artist: by the song.
-        if let hits = AppleMusicPage.search(try await searchPage(RecordingTitle.searchKeyword(for: track))) {
-            let songs = hits.songs.filter {
-                RecordingMatcher.titleMatch($0.title, target: target) != nil
-                    && RecordingMatcher.creditsMainArtist($0.artists, target: target)
+        // 同一首歌可能落在精选集/单曲里（专辑名与曲目元数据不一致），
+        // 歌曲分支只要专辑页里有同一录音（标题、歌手、时长匹配）就接受。
+        let keyword = RecordingTitle.searchKeyword(for: track)
+        for query in [keyword, "\(track.name) \(artist)"] {
+            if let hits = AppleMusicPage.search(try await searchPage(query)) {
+                let songs = hits.songs.filter {
+                    RecordingMatcher.titleMatch($0.title, target: target) != nil
+                        && RecordingMatcher.creditsMainArtist($0.artists, target: target)
+                }
+                if let found = try await open(songs.map(\.albumID), allowAnyRelease: true) { return found }
             }
-            if let found = try await open(songs.map(\.albumID)) { return found }
         }
         return matched ? .noVideo : .unmatched
     }
@@ -61,6 +70,14 @@ struct MotionCoverMatcher: Sendable {
     static func accepts(_ album: AppleMusicPage.Album, track: Track, target: RecordingTarget) -> Bool {
         guard sameRelease(album.title, track.album.name) else { return false }
         return album.tracks.contains {
+            RecordingMatcher.score(title: $0.title, artists: [$0.artist] + album.artists, album: album.title,
+                                   duration: $0.duration, target: target, policy: .playback) != nil
+        }
+    }
+
+    /// 歌曲分支使用：专辑名可能不同（精选集/单曲），只要专辑页内有同一录音即可。
+    static func acceptsSong(_ album: AppleMusicPage.Album, track: Track, target: RecordingTarget) -> Bool {
+        album.tracks.contains {
             RecordingMatcher.score(title: $0.title, artists: [$0.artist] + album.artists, album: album.title,
                                    duration: $0.duration, target: target, policy: .playback) != nil
         }

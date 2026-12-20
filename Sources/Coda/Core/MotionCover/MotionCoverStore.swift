@@ -40,12 +40,18 @@ final class MotionCoverStore {
 
     private static func index(in directory: URL) -> URL { directory.appendingPathComponent("index.json") }
 
-    /// One key for every song of an album; nil when the album is unknown.
+    /// One key for every song of an album; falls back to a per-song key when
+    /// the catalog (e.g. Apple Music plugin) did not provide an album name.
     static func albumKey(_ track: Track) -> String? {
         let album = RecordingMatcher.normalized(track.album.name)
-        guard !album.isEmpty, let artist = track.artists.first.map({ RecordingArtistName.key($0.name) }), !artist.isEmpty else { return nil }
-        // 二改 beta40：缓存键升级 v5，强制 Apple Music 兜底视频也走新版 3:4 处理。
-        return "v5|\(track.provider.rawValue)|\(artist)|\(album)"
+        guard let artist = track.artists.first.map({ RecordingArtistName.key($0.name) }), !artist.isEmpty else { return nil }
+        // 二改 beta41：缓存键升级 v6；没有专辑名时也不能直接放弃，改用歌名+曲目 ID 做单曲匹配。
+        if !album.isEmpty {
+            return "v6|\(track.provider.rawValue)|\(artist)|\(album)"
+        }
+        let title = RecordingMatcher.normalized(track.name)
+        guard !title.isEmpty else { return nil }
+        return "v6song|\(track.provider.rawValue)|\(artist)|\(title)|\(track.id)"
     }
 
     /// A song that was not found says nothing about the rest of its album.
@@ -87,7 +93,10 @@ final class MotionCoverStore {
             }
         }
 
-        guard let album = Self.albumKey(track) else { return nil }
+        guard let album = Self.albumKey(track) else {
+            RunLog.warning(.playback, "动态封面缺少歌手/歌名信息，跳过匹配：\(track.name)")
+            return nil
+        }
         let song = Self.songKey(track, album: album)
         if isCurrent(entries[album]) || isCurrent(entries[song]) { return nil }
         if let failed = failures[song], now().timeIntervalSince(failed) < Self.failureLifetime { return nil }

@@ -1,1 +1,1 @@
-2026-12-20 beta40 lockscreen-kang-completion-init-fallback-motion
+2026-12-20 beta41 lockscreen-async-artwork-and-applemusic-fallback
