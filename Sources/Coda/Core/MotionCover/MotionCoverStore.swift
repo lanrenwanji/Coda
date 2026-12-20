@@ -44,8 +44,8 @@ final class MotionCoverStore {
     static func albumKey(_ track: Track) -> String? {
         let album = RecordingMatcher.normalized(track.album.name)
         guard !album.isEmpty, let artist = track.artists.first.map({ RecordingArtistName.key($0.name) }), !artist.isEmpty else { return nil }
-        // 二改 beta39：缓存键升级 v4，强制 Apple Music 兜底视频也走新版 3:4 H.264 转码。
-        return "v4|\(track.provider.rawValue)|\(artist)|\(album)"
+        // 二改 beta40：缓存键升级 v5，强制 Apple Music 兜底视频也走新版 3:4 处理。
+        return "v5|\(track.provider.rawValue)|\(artist)|\(album)"
     }
 
     /// A song that was not found says nothing about the rest of its album.
@@ -70,18 +70,20 @@ final class MotionCoverStore {
             try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
             return url
         }
-        // 二改 beta38：先匹配当前平台动态封面，没有时自动匹配其他平台原生动态封面，最后回退 Apple Music。
+        // 二改 beta40：先匹配当前平台动态封面，没有时自动匹配其他平台原生动态封面，最后回退 Apple Music。
         if let nativeKey = PlatformDynamicCover.nativeKey(for: track), !isCurrent(entries[nativeKey]) {
-            if let failed = failures[nativeKey], now().timeIntervalSince(failed) < Self.failureLifetime { return nil }
-            let task = inflight[nativeKey] ?? Task { try await self.loadNative(track, key: nativeKey) }
-            inflight[nativeKey] = task
-            defer { if inflight[nativeKey] == task { inflight[nativeKey] = nil } }
-            do {
-                if let url = try await task.value { return url }
-            } catch {
-                failures[nativeKey] = now()
-                RunLog.warning(.playback, "\(track.provider.rawValue) 动态封面查找失败：\(RunLog.describe(error))")
-                return nil
+            let recentlyFailed = failures[nativeKey].map { now().timeIntervalSince($0) < Self.failureLifetime } ?? false
+            if !recentlyFailed {
+                let task = inflight[nativeKey] ?? Task { try await self.loadNative(track, key: nativeKey) }
+                inflight[nativeKey] = task
+                defer { if inflight[nativeKey] == task { inflight[nativeKey] = nil } }
+                do {
+                    if let url = try await task.value { return url }
+                } catch {
+                    failures[nativeKey] = now()
+                    RunLog.warning(.playback, "\(track.provider.rawValue) 动态封面查找失败：\(RunLog.describe(error))")
+                    // 二改 beta40：原生平台失败不再直接 return nil，继续尝试 Apple Music 兜底。
+                }
             }
         }
 
@@ -115,8 +117,8 @@ final class MotionCoverStore {
             return nil
         }
         let videoURL = resolved.url
-        // 二改 beta39：文件名加 ls3- 前缀，绕开旧版缓存里未经重新转码的视频。
-        let fileName = "ls3-" + resolved.fileName
+        // 二改 beta40：文件名加 ls4- 前缀，绕开旧版缓存里的历史视频。
+        let fileName = "ls4-" + resolved.fileName
         let destination = directory.appendingPathComponent(fileName)
         if !FileManager.default.fileExists(atPath: destination.path) {
             let raw = directory.appendingPathComponent(fileName + ".raw")
@@ -163,8 +165,8 @@ final class MotionCoverStore {
         let started = generation
         switch try await fetcher.find(track) {
         case .video(let albumID, let playlist):
-            // 二改 beta39：Apple Music 兜底视频同样转成干净的 3:4 H.264，并使用新缓存文件名。
-            let name = "ls3-\(albumID).mp4"
+            // 二改 beta40：Apple Music 兜底视频同样使用新缓存文件名。
+            let name = "ls4-\(albumID).mp4"
             let url = directory.appendingPathComponent(name)
             if !FileManager.default.fileExists(atPath: url.path) {
                 let raw = directory.appendingPathComponent(name + ".raw")

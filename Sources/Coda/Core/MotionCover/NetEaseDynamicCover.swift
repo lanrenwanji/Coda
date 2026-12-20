@@ -16,8 +16,8 @@ enum PlatformDynamicCover {
 
     static func nativeKey(for track: Track) -> String? {
         guard track.id > 0 else { return nil }
-        // 二改 beta39：缓存键升级 v3，强制重新下载并经新版 3:4 H.264 转码后再交给锁屏。
-        return "native|v3|\(track.provider.rawValue)|\(track.id)"
+        // 二改 beta40：缓存键升级 v4，强制走与 coda-dynamic-cover 一致的 3:4 处理流程。
+        return "native|v4|\(track.provider.rawValue)|\(track.id)"
     }
 
     static func candidateScore(track: Track, candidateName: String, candidateArtist: String) -> Int {
@@ -629,28 +629,48 @@ enum MotionCoverVideoNormalizer {
         guard sourceWidth > 10, sourceHeight > 10 else { return nil }
         let ratio = sourceWidth / sourceHeight
 
-        // 二改 beta39：始终重新导出为干净的 3:4 H.264 视频（参考 coda-dynamic-cover）。
-        // 之前 3:4 源文件直接原样交给系统，部分平台源视频在播放页能放，但锁屏动态封面校验会拒绝。
+        // 二改 beta40：完全照搬参考仓库 coda-dynamic-cover 的 EnsureVideo3x4：
+        // 已经是 3:4（误差 0.02 内）的视频直接原样复制，不做二次转码；
+        // 其他比例用 AVMutableComposition（仅视频轨）+ HighestQuality 导出裁成 3:4。
+        // 之前 beta39 对 3:4 视频也强制重导，反而让部分能播的素材出现问题。
+        if abs(ratio - 0.75) < 0.02 {
+            let directory = destination.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            do {
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.copyItem(at: source, to: destination)
+                RunLog.info(.playback, "动态封面源视频已是 3:4（\(Int(sourceWidth))x\(Int(sourceHeight))），直接使用")
+                return destination
+            } catch {
+                return nil
+            }
+        }
+
         let targetWidth: CGFloat
         let targetHeight: CGFloat
-        if abs(ratio - 0.75) < 0.002 {
-            targetWidth = floor(sourceWidth / 2.0) * 2.0
-            targetHeight = floor(sourceHeight / 2.0) * 2.0
-        } else if ratio > 0.75 {
-            targetHeight = floor(sourceHeight / 2.0) * 2.0
+        if ratio > 0.75 {
+            targetHeight = sourceHeight
             targetWidth = floor(sourceHeight * 0.75 / 2.0) * 2.0
         } else {
-            targetWidth = floor(sourceWidth / 2.0) * 2.0
+            targetWidth = sourceWidth
             targetHeight = floor(sourceWidth / 0.75 / 2.0) * 2.0
         }
         guard targetWidth > 10, targetHeight > 10 else { return nil }
+
+        let composition = AVMutableComposition()
+        guard let compTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
+        do {
+            try compTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: track, at: .zero)
+        } catch {
+            return nil
+        }
 
         let videoComposition = AVMutableVideoComposition()
         videoComposition.renderSize = CGSize(width: targetWidth, height: targetHeight)
         videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
         let instruction = AVMutableVideoCompositionInstruction()
         instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
-        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: compTrack)
         let offsetX = -transformed.origin.x - (sourceWidth - targetWidth) * 0.5
         let offsetY = -transformed.origin.y - (sourceHeight - targetHeight) * 0.5
         let transform = preferredTransform.concatenating(CGAffineTransform(translationX: offsetX, y: offsetY))
@@ -662,37 +682,22 @@ enum MotionCoverVideoNormalizer {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(UUID().uuidString + "-3x4.mp4")
         try? FileManager.default.removeItem(at: temporary)
-        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else { return nil }
+        guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else { return nil }
         exporter.videoComposition = videoComposition
         exporter.outputURL = temporary
         exporter.outputFileType = .mp4
-        exporter.shouldOptimizeForNetworkUse = true
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             exporter.exportAsynchronously { continuation.resume() }
         }
         guard exporter.status == .completed, FileManager.default.fileExists(atPath: temporary.path) else {
-            try? FileManager.default.removeItem(at: temporary)
-            return nil
-        }
-        // 验证导出结果确实是 3:4 且可读，避免把坏文件交给锁屏。
-        let exportedAsset = AVURLAsset(url: temporary)
-        guard let exportedTrack = try? await exportedAsset.loadTracks(withMediaType: .video).first,
-              let exportedSize = try? await exportedTrack.load(.naturalSize),
-              let exportedTransform = try? await exportedTrack.load(.preferredTransform) else {
-            try? FileManager.default.removeItem(at: temporary)
-            return nil
-        }
-        let exportedRect = CGRect(origin: .zero, size: exportedSize).applying(exportedTransform)
-        let exportedWidth = abs(exportedRect.width)
-        let exportedHeight = abs(exportedRect.height)
-        guard exportedWidth > 10, exportedHeight > 10,
-              abs(exportedWidth / exportedHeight - 0.75) < 0.01 else {
+            RunLog.warning(.playback, "动态封面 3:4 裁切导出失败（status=\(exporter.status.rawValue)）")
             try? FileManager.default.removeItem(at: temporary)
             return nil
         }
         do {
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: temporary, to: destination)
+            RunLog.info(.playback, "动态封面已裁切为 3:4（\(Int(targetWidth))x\(Int(targetHeight))）")
             return destination
         } catch {
             try? FileManager.default.removeItem(at: temporary)

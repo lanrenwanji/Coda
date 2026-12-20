@@ -30,9 +30,10 @@ final class NowPlayingManager {
     /// 直接保留 NowPlayingManager 刚下载的原始封面，避免实时活动重复下载或拿不到图。
     private var artworkTrackID: Int?
     private var latestArtworkImage: UIImage?
-    // 二改 beta39：保留当前已发布的 3:4 锁屏素材，避免进度/歌词刷新时丢失。
-    private var preparedAnimatedArtwork: Any?
-    private var preparedAnimatedArtworkTrackID: Int?
+    // 二改 beta40：保留当前已发布的 3:4 锁屏素材，模拟参考插件的 hook：
+    // 每次写 nowPlayingInfo 都自动带上它，防止任何一次元数据刷新把它冲掉。
+    private var activeAnimatedArtwork: Any?
+    private var activeAnimatedArtworkTrackID: Int?
     func latestArtwork(for trackID: Int) -> UIImage? {
         guard artworkTrackID == trackID else { return nil }
         return latestArtworkImage
@@ -188,6 +189,20 @@ final class NowPlayingManager {
             AccountStore.shared.isLiked(track.id)
     }
 
+    /// 二改 beta40：所有 nowPlayingInfo 写入都走这里，始终把当前曲目的 3:4 动态封面带上，
+    /// 等价于参考仓库 coda-dynamic-cover 对 setNowPlayingInfo: 的 swizzle 注入。
+    private func publishNowPlayingInfo() {
+        var payload = info
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *),
+           let activeAnimatedArtwork,
+           activeAnimatedArtworkTrackID == player?.currentTrack?.id {
+            payload[MPNowPlayingInfoProperty3x4AnimatedArtwork] = activeAnimatedArtwork
+        }
+        #endif
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = payload
+    }
+
     private func refreshLockScreenLyric(lyrics: ParsedLyrics?, activeIndex: Int?) {
         var lyric = ""
         if SettingsManager.shared.lockScreenLyricsEnabled,
@@ -209,7 +224,7 @@ final class NowPlayingManager {
         let value = lyric.isEmpty ? baseArtist : lyric
         guard info[MPMediaItemPropertyArtist] as? String != value else { return }
         info[MPMediaItemPropertyArtist] = value
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        publishNowPlayingInfo()
     }
 
     /// 二改 beta26：系统隔空播放面板打开时，用当前真实播放状态刷新 Now Playing，
@@ -226,7 +241,7 @@ final class NowPlayingManager {
         }
         info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        publishNowPlayingInfo()
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
     }
 
@@ -266,7 +281,7 @@ final class NowPlayingManager {
            track.album.picUrl?.isEmpty == false || SettingsManager.shared.motionCoverEnabled {
             info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = previousAnimatedArtwork
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        publishNowPlayingInfo()
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
         lastReportedElapsed = 0
         lastReportedElapsedAt = Date()
@@ -322,41 +337,50 @@ final class NowPlayingManager {
         if let candidate = videoURL, !FileManager.default.fileExists(atPath: candidate.path) {
             videoURL = nil
         }
+        // 二改 beta40：参考 coda-dynamic-cover，任何歌曲都保证有一份 3:4 动态视频。
+        // 官方动态封面拿不到时用静态封面生成缓慢推近动效，锁屏永远不会退回死图。
+        var usedFallbackMotion = false
+        #if os(iOS)
+        if videoURL == nil, let squareImage {
+            videoURL = await LockScreenFallbackMotion.shared.video(from: squareImage, id: String(trackID))
+            if videoURL != nil { usedFallbackMotion = true }
+        }
+        guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
+        #endif
 
         // 3. 3:4 锁屏素材：有视频就用视频首帧做预览；只有确实没有视频才静态兜底。
         var animatedEntry: Any?
         var previewDescription = ""
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            if MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
-                let target = CGSize(width: 1080, height: 1440)
-                var previewImage: UIImage?
-                var resolvedVideoURL: URL?
-                if let videoURL {
-                    previewImage = await Self.previewFrame(of: videoURL, targetSize: target)
-                    if previewImage != nil {
-                        resolvedVideoURL = videoURL
-                        previewDescription = "动态 1080x1440"
-                    }
+            // 二改 beta40：不再检查 supportedAnimatedArtworkKeys（参考仓库直接写 3:4 key）。
+            let target = CGSize(width: 1080, height: 1440)
+            var previewImage: UIImage?
+            var resolvedVideoURL: URL?
+            if let videoURL {
+                previewImage = await Self.previewFrame(of: videoURL, targetSize: target)
+                if previewImage != nil {
+                    resolvedVideoURL = videoURL
+                    previewDescription = usedFallbackMotion ? "保底动效 1080x1440" : "动态 1080x1440"
                 }
-                if previewImage == nil, let squareImage {
-                    previewImage = ThreeFourArtwork.compose(image: squareImage, targetSize: target, safeWidthFraction: 1.0)
-                    previewDescription = "静态 1080x1440"
-                }
-                if previewImage == nil, let picURL, let image = await ImageCache.shared.image(for: picURL) {
-                    latestArtworkImage = image
-                    previewImage = ThreeFourArtwork.compose(image: image, targetSize: target, safeWidthFraction: 1.0)
-                    previewDescription = "静态 1080x1440"
-                }
-                guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
-                if let previewImage {
-                    let artwork = Self.makeAnimatedArtwork(track: track,
-                                                           videoURL: resolvedVideoURL,
-                                                           previewImage: previewImage)
-                    preparedAnimatedArtwork = artwork
-                    preparedAnimatedArtworkTrackID = trackID
-                    animatedEntry = artwork
-                }
+            }
+            if previewImage == nil, let squareImage {
+                previewImage = ThreeFourArtwork.compose(image: squareImage, targetSize: target, safeWidthFraction: 1.0)
+                previewDescription = "静态 1080x1440"
+            }
+            if previewImage == nil, let picURL, let image = await ImageCache.shared.image(for: picURL) {
+                latestArtworkImage = image
+                previewImage = ThreeFourArtwork.compose(image: image, targetSize: target, safeWidthFraction: 1.0)
+                previewDescription = "静态 1080x1440"
+            }
+            guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
+            if let previewImage {
+                let artwork = Self.makeAnimatedArtwork(track: track,
+                                                       videoURL: resolvedVideoURL,
+                                                       previewImage: previewImage)
+                activeAnimatedArtwork = artwork
+                activeAnimatedArtworkTrackID = trackID
+                animatedEntry = artwork
             }
         }
         #endif
@@ -374,7 +398,7 @@ final class NowPlayingManager {
         }
         let playing = player?.isPlaying ?? true
         info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        publishNowPlayingInfo()
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
         if animatedEntry != nil {
             RunLog.info(.playback, "已发布锁屏全屏封面（\(previewDescription)）：\(track.name)")
@@ -409,25 +433,33 @@ final class NowPlayingManager {
     }
 
     @available(iOS 26.0, *)
-    private static func makeAnimatedArtwork(track: Track,
+    nonisolated private static func makeAnimatedArtwork(track: Track,
                                             videoURL: URL?,
                                             previewImage: UIImage) -> MPMediaItemAnimatedArtwork {
         let artworkID: String
         if let videoURL {
-            artworkID = "lyra.motion.lockscreen3x4v11." + videoURL.deletingPathExtension().lastPathComponent
+            artworkID = "lyra.motion.lockscreen3x4v12." + videoURL.deletingPathExtension().lastPathComponent
         } else {
-            artworkID = "lyra.static.lockscreen3x4v11." + String(track.id)
+            artworkID = "lyra.static.lockscreen3x4v12." + String(track.id)
         }
         let fileURL = videoURL
-        return MPMediaItemAnimatedArtwork(
-            artworkID: artworkID,
-            previewImageRequestHandler: { _ in previewImage },
-            videoAssetFileURLRequestHandler: { _ in
-                guard let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
-                RunLog.info(.playback, "锁屏读取动态封面视频：\(fileURL.lastPathComponent)")
-                return fileURL
+        let preview = previewImage
+        // 二改 beta40：改用与参考仓库 coda-dynamic-cover 完全一致的 completion-block 初始化器。
+        // Swift async convenience init 在 iOS 26 上存在系统回调不可靠的问题；这里和参考实现一样
+        // 在系统调用线程上同步调用 completion 返回预览图和本地文件 URL。
+        // 系统会在自己的队列上同步调用这两个 handler，全部写成非隔离闭包。
+        return MPMediaItemAnimatedArtwork(artworkID: artworkID) { _, completion in
+            RunLog.info(.playback, "锁屏请求预览图：\(artworkID)")
+            completion(preview)
+        } videoAssetFileURLRequestHandler: { _, completion in
+            guard let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else {
+                RunLog.warning(.playback, "锁屏请求动态封面视频但文件不存在：\(artworkID)")
+                completion(nil)
+                return
             }
-        )
+            RunLog.info(.playback, "锁屏请求动态封面视频：\(fileURL.lastPathComponent)")
+            completion(fileURL)
+        }
     }
     #endif
 
@@ -459,7 +491,7 @@ final class NowPlayingManager {
         let shouldCommit = stateChanged || !playing || lastReportedElapsedAt == nil || drift > 1.5
         guard shouldCommit else { return }
 
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        publishNowPlayingInfo()
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
         lastReportedElapsed = elapsed
         lastReportedElapsedAt = now
@@ -474,6 +506,8 @@ final class NowPlayingManager {
         motionTask?.cancel()
         motionTask = nil
         baseArtist = ""
+        activeAnimatedArtwork = nil
+        activeAnimatedArtworkTrackID = nil
         info = [:]
         lastReportedElapsed = 0
         lastReportedElapsedAt = nil
