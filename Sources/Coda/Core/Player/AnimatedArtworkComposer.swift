@@ -11,9 +11,9 @@ actor AnimatedArtworkComposer {
     private var inflight: [String: Task<URL?, Never>] = [:]
 
     func video(for sourceURL: URL, safeWidthFraction: CGFloat) async -> URL? {
-        let directory = CodaPaths.motionCovers.appendingPathComponent("three-by-four-v5-fullbleed", isDirectory: true)
+        let directory = CodaPaths.motionCovers.appendingPathComponent("three-by-four-v6-fullbleed", isDirectory: true)
         let base = sourceURL.deletingPathExtension().lastPathComponent
-        let destination = directory.appendingPathComponent("\(base)-3x4-fullbleed.mp4")
+        let destination = directory.appendingPathComponent("\(base)-3x4-fullbleed-v6.mp4")
         if FileManager.default.fileExists(atPath: destination.path) {
             return destination
         }
@@ -62,7 +62,9 @@ actor AnimatedArtworkComposer {
             guard reader.canAdd(output) else { return nil }
             reader.add(output)
 
-            let target = CGSize(width: 2160, height: 2880)
+            // 1440×1920 已覆盖锁屏 3:4 全屏所需清晰度，同时降低逐帧合成耗时，
+            // 避免系统请求动态封面视频时因合成太慢而退回静态首帧。
+            let target = CGSize(width: 1440, height: 1920)
             let directory = destination.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let temporary = directory.appendingPathComponent(UUID().uuidString + ".mp4")

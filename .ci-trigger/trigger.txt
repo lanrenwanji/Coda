@@ -1,1 +1,1 @@
-2026-12-20 beta31 fix-motion-cover-not-playing
+2026-12-20 beta32 fix-lockscreen-motion-cover

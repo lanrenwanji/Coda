@@ -18,6 +18,13 @@ final class NowPlayingManager {
     private var playbackStateCancellables: Set<AnyCancellable> = []
     private var info: [String: Any] = [:]
     private var baseArtist = ""
+    // 二改 beta32：记录上次提交给系统的进度锚点，避免播放时高频重写
+    // nowPlayingInfo 导致锁屏动态封面被反复重置、停在首帧。
+    private var lastReportedElapsed: TimeInterval = 0
+    private var lastReportedElapsedAt: Date?
+    private var lastReportedRate: Double = 0
+    private var lastReportedTrackID: Int?
+    private var lastReportedPlaying = false
     #if os(iOS)
     /// 二改：实时活动宿主等价于 coda-plugins 的 CodaArtworkCapture——
     /// 直接保留 NowPlayingManager 刚下载的原始封面，避免实时活动重复下载或拿不到图。
@@ -241,6 +248,11 @@ final class NowPlayingManager {
         ]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
+        lastReportedElapsed = 0
+        lastReportedElapsedAt = Date()
+        lastReportedRate = playing ? 1.0 : 0.0
+        lastReportedTrackID = track.id
+        lastReportedPlaying = playing
         refreshLikeState()
 
         artworkTask?.cancel()
@@ -280,23 +292,31 @@ final class NowPlayingManager {
             info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             guard let track else { return }
+            let safeWidthFraction = Self.artworkSafeWidthFraction()
 
-            if SettingsManager.shared.motionCoverEnabled,
-               let cached = MotionCoverStore.shared.cached(for: track) {
-                applyAnimatedArtwork(track: track, videoURL: cached)
-                return
-            }
-            // 静态封面：即使没有动态封面也给系统一份 3:4 预览图，供锁屏全屏展示。
+            // 先用静态 3:4 封面兜底，等动态封面的 3:4 合成视频真正写入磁盘后再替换。
+            // 二改 beta32：系统请求 videoAssetFileURLRequestHandler 时若临时开始合成，
+            // 高分辨率逐帧合成耗时会让系统超时并一直显示首帧预览；提前合成缓存后再挂动态封面。
             if let pic = track.album.picUrl, !pic.isEmpty {
                 applyAnimatedArtwork(track: track, videoURL: nil)
             }
             guard SettingsManager.shared.motionCoverEnabled else { return }
             let trackID = track.id
+            let cachedVideo = MotionCoverStore.shared.cached(for: track)
             motionTask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                guard let url = await MotionCoverStore.shared.video(for: track) else { return }
+                let sourceURL: URL?
+                if let cachedVideo {
+                    sourceURL = cachedVideo
+                } else {
+                    sourceURL = await MotionCoverStore.shared.video(for: track)
+                }
+                guard let sourceURL else { return }
+                let composedURL = await AnimatedArtworkComposer.shared.video(
+                    for: sourceURL, safeWidthFraction: safeWidthFraction)
+                guard composedURL != nil else { return }
                 guard !Task.isCancelled, self.player?.currentTrack?.id == trackID else { return }
-                self.applyAnimatedArtwork(track: track, videoURL: url)
+                self.applyAnimatedArtwork(track: track, videoURL: sourceURL)
             }
         }
         #endif
@@ -316,9 +336,9 @@ final class NowPlayingManager {
 
         let artworkID: String
         if let videoURL {
-            artworkID = "lyra.motion.fullbleed3x4v5." + videoURL.deletingPathExtension().lastPathComponent
+            artworkID = "lyra.motion.fullbleed3x4v6." + videoURL.deletingPathExtension().lastPathComponent
         } else {
-            artworkID = "lyra.static.fullbleed3x4v5." + String(track.id)
+            artworkID = "lyra.static.fullbleed3x4v6." + String(track.id)
         }
 
         // 二改 beta11：恢复之前用户认可的满屏封面效果——封面铺满 3:4 画布，
@@ -376,11 +396,37 @@ final class NowPlayingManager {
         // 二改 beta26：播放状态以播放器真实 isPlaying 为准，不再被引擎瞬时
         // rate=0（缓冲/seek/加载回调）误判成暂停导致系统面板显示「未在播放」。
         let playing = player?.isPlaying ?? (rate > 0)
+        let now = Date()
+        let targetRate = playing ? max(rate, 1.0) : 0.0
+        let trackID = player?.currentTrack?.id
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? max(rate, 1.0) : 0.0
+        info[MPNowPlayingInfoPropertyPlaybackRate] = targetRate
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+
+        // 二改 beta32：正常播放时系统会按 playbackRate 自行推算进度，不需要每
+        // 0.5 秒重写 nowPlayingInfo；只在播放状态/曲目变化、暂停或明显跳转时提交，
+        // 避免高频重写打断锁屏动态封面的播放。
+        let stateChanged = playing != lastReportedPlaying
+            || abs(targetRate - lastReportedRate) > 0.01
+            || lastReportedTrackID != trackID
+        let expectedElapsed: TimeInterval
+        if let lastReportedElapsedAt {
+            expectedElapsed = lastReportedElapsed
+                + now.timeIntervalSince(lastReportedElapsedAt) * lastReportedRate
+        } else {
+            expectedElapsed = elapsed
+        }
+        let drift = abs(elapsed - expectedElapsed)
+        let shouldCommit = stateChanged || !playing || lastReportedElapsedAt == nil || drift > 1.5
+        guard shouldCommit else { return }
+
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
+        lastReportedElapsed = elapsed
+        lastReportedElapsedAt = now
+        lastReportedRate = targetRate
+        lastReportedTrackID = trackID
+        lastReportedPlaying = playing
     }
 
     func clear() {
@@ -390,6 +436,11 @@ final class NowPlayingManager {
         motionTask = nil
         baseArtist = ""
         info = [:]
+        lastReportedElapsed = 0
+        lastReportedElapsedAt = nil
+        lastReportedRate = 0
+        lastReportedTrackID = nil
+        lastReportedPlaying = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
         MPRemoteCommandCenter.shared().likeCommand.isActive = false
