@@ -234,6 +234,7 @@ final class NowPlayingManager {
         latestArtworkImage = nil
         #endif
         let playing = player?.isPlaying ?? true
+        let previousSquareArtwork = info[MPMediaItemPropertyArtwork]
         let previousAnimatedArtwork: Any?
         if #available(iOS 26.0, *) {
             previousAnimatedArtwork = info[MPNowPlayingInfoProperty3x4AnimatedArtwork]
@@ -254,6 +255,10 @@ final class NowPlayingManager {
         ]
         // 二改 beta34：切歌时先保留上一首的 3:4 全屏封面，等新封面准备好再原子替换；
         // 中途删掉这个 key 会让 iOS 26 锁屏直接退出全屏封面模式。
+        // beta35：同时保留上一首方图，保证切歌瞬间方图与 3:4 封面都不断档。
+        if let previousSquareArtwork {
+            info[MPMediaItemPropertyArtwork] = previousSquareArtwork
+        }
         if #available(iOS 26.0, *), let previousAnimatedArtwork,
            track.album.picUrl?.isEmpty == false || SettingsManager.shared.motionCoverEnabled {
             info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = previousAnimatedArtwork
@@ -267,45 +272,40 @@ final class NowPlayingManager {
         lastReportedPlaying = playing
         refreshLikeState()
 
-        artworkTask?.cancel()
-        motionTask?.cancel()
-        motionTask = nil
-        // 1024px: the lock screen's tap-to-fullscreen artwork presentation
-        // needs high-resolution art to engage.
-        // 锁屏封面使用高分辨率（QQ 图床最高 1500 档），避免系统全屏封面放大发糊。
-        if let pic = track.album.picUrl, !pic.isEmpty,
-           let url = pic.resizedImageURL(1600) ?? URL(string: pic) {
-            artworkTask = Task { [weak self] in
-                let apply: ImageCache.CachedImageHandler = { [weak self] image in
-                    guard let self, !Task.isCancelled,
-                          self.player?.currentTrack?.id == track.id else { return }
-                    let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                    self.info[MPMediaItemPropertyArtwork] = artwork
-                    self.latestArtworkImage = image
-                    // 二改 beta34：3:4 全屏动态封面已发布后，绝不能再单独改写
-                    // MPMediaItemPropertyArtwork，否则 iOS 26 会把锁屏踢出全屏封面模式，
-                    // 表现为只剩静态封面、动态封面不动。只合并进 info，等下一次整包提交。
-                    var shouldPublish = true
-                    if #available(iOS 26.0, *) {
-                        shouldPublish = self.info[MPNowPlayingInfoProperty3x4AnimatedArtwork] == nil
-                    }
-                    if shouldPublish {
-                        MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
-                    }
-                }
-                if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {
-                    apply(image)
-                }
-            }
-        }
-        // 二改：iOS 26 锁屏全屏动态封面（MPMediaItemAnimatedArtwork，3:4 竖版）。
+        // 二改 beta35：封面加载与 3:4 全屏封面必须合并成一条串行流程。
+        // 必须先拿到方图，再把「方图 + 3:4 全屏封面」在同一次 nowPlayingInfo 写入里
+        // 原子发布，否则缺少 MPMediaItemPropertyArtwork 时 iOS 26 只显示圆角卡片，
+        // 不会进入全屏封面效果。
         prepareAnimatedArtwork(for: track, keepExisting: true)
+    }
+
+    /// 加载方图封面并更新 NowPlaying；若 3:4 全屏封面已存在则不单独写回，
+    /// 等调用方把新方图和新的 3:4 封面一起原子提交。
+    private func loadAndApplySquareArtwork(for track: Track) async {
+        guard let pic = track.album.picUrl, !pic.isEmpty,
+              let url = pic.resizedImageURL(1600) ?? URL(string: pic) else { return }
+        guard let image = await ImageCache.shared.image(for: url),
+              !Task.isCancelled else { return }
+        guard player?.currentTrack?.id == track.id else { return }
+        latestArtworkImage = image
+        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        var shouldPublish = true
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            shouldPublish = info[MPNowPlayingInfoProperty3x4AnimatedArtwork] == nil
+        }
+        #endif
+        if shouldPublish {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        }
     }
 
     /// 二改：iOS 26 锁屏全屏封面。无论是否有动态封面，都给系统提供一份
     /// 3:4 的 `MPMediaItemAnimatedArtwork`（封面 aspect-fill 满屏铺满），
     /// 这样锁屏上点封面即可进入系统全屏封面；匹配到动态封面后换成动态视频。
     private func prepareAnimatedArtwork(for track: Track?, keepExisting: Bool = false) {
+        artworkTask?.cancel()
+        artworkTask = nil
         motionTask?.cancel()
         motionTask = nil
         #if os(iOS) && compiler(>=6.2)
@@ -314,20 +314,29 @@ final class NowPlayingManager {
                 info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = info
             }
-            guard let track else { return }
+        }
+        #endif
+        guard let track else { return }
+        let trackID = track.id
+        artworkTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.loadAndApplySquareArtwork(for: track)
+            guard !Task.isCancelled, self.player?.currentTrack?.id == trackID else { return }
+            self.startAnimatedArtwork(for: track)
+        }
+    }
 
-            // 二改 beta34：Apple Music 的 tallVideoArtwork 本身就是 3:4 手机竖版
-            // （MotionCoverStore 下载的原始 mp4），直接交给系统播放即可。
-            // 参考 kang12138250-byte/coda-dynamic-cover：只有非 3:4 才需要裁切；
-            // 之前逐帧重编码成 1440×1920 的文件系统不播放，导致锁屏只显示首帧。
+    private func startAnimatedArtwork(for track: Track) {
+        #if os(iOS) && compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            // 先用静态 3:4 封面兜底，确保进入锁屏全屏封面；有动态封面时再替换。
+            if let pic = track.album.picUrl, !pic.isEmpty {
+                applyAnimatedArtwork(track: track, videoURL: nil)
+            }
             guard SettingsManager.shared.motionCoverEnabled else { return }
             if let cachedVideo = MotionCoverStore.shared.cached(for: track) {
                 applyAnimatedArtwork(track: track, videoURL: cachedVideo)
                 return
-            }
-            // 动态封面未缓存时先挂静态 3:4 封面，等下载完成再换成动态。
-            if let pic = track.album.picUrl, !pic.isEmpty {
-                applyAnimatedArtwork(track: track, videoURL: nil)
             }
             let trackID = track.id
             motionTask = Task { @MainActor [weak self] in

@@ -1,1 +1,1 @@
-2026-12-20 beta34 lockscreen-dynamic-cover-original-video
+2026-12-20 beta35 lockscreen-fullscreen-square-plus-animated
