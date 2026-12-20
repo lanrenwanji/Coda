@@ -128,7 +128,7 @@ struct NowPlayingFullBleedArtwork: View {
                         .frame(width: artworkSide, height: artworkSide)
                         .clipped()
                         .mask(FullBleedArtworkFeatherMask())
-                        .position(x: size.width / 2, y: topInset + artworkSide / 2)
+                        .position(x: size.width / 2, y: topInset + 16 + artworkSide / 2)
                 } else {
                     Image(systemName: "music.note")
                         .font(.system(size: 64, weight: .light))
