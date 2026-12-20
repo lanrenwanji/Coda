@@ -453,7 +453,9 @@ final class NowPlayingManager {
         if !supportsResize, let original = URL(string: raw) {
             urls.append(original)
         }
-        for size in [1600, 1024, 600] {
+        // 二改 beta49：优先使用播放页同一张 1536 封面地址，直接命中播放页已加载的
+        // 内存/磁盘缓存，避免再去网络重新下载 1600 尺寸导致锁屏封面晚 4 秒才出现。
+        for size in [1536, 1600, 1024, 600] {
             if let resized = raw.resizedImageURL(size), !urls.contains(resized) {
                 urls.append(resized)
             }
