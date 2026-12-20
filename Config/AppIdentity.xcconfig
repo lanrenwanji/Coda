@@ -1,7 +1,7 @@
 // Shared product identity. Do not put signing credentials in this file.
-// 二改：改成独立标识，可与官方 Coda 同时安装，数据与钥匙串互不影响。
+// 二改：Lyra 独立标识，与官方 Coda 同时安装时数据与钥匙串互不影响。
 CODA_APP_NAME = Lyra
-CODA_BUNDLE_IDENTIFIER = com.lanrenwanji.coda
+CODA_BUNDLE_IDENTIFIER = com.lanrenwanji.lyra
 CODA_DEVELOPMENT_BUNDLE_IDENTIFIER = $(CODA_BUNDLE_IDENTIFIER).dev
-CODA_REPOSITORY = lanrenwanji/Coda
+CODA_REPOSITORY = lanrenwanji/Lyra
 CODA_DEVELOPER_NAME = 懒人玩机

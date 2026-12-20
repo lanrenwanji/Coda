@@ -173,6 +173,6 @@ public enum RunLog {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return "Coda-运行日志-\(formatter.string(from: Date()))"
+        return "Lyra-运行日志-\(formatter.string(from: Date()))"
     }
 }

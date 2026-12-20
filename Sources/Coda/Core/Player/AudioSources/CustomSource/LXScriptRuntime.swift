@@ -82,7 +82,7 @@ final class LXScriptRuntime: @unchecked Sendable {
                     continuation.resume(throwing: RuntimeError.unavailable)
                     return
                 }
-                context.name = "Coda custom source: \(name)"
+                context.name = "Lyra custom source: \(name)"
                 context.exceptionHandler = { [name, weak context] _, exception in
                     // Keep it readable through `context.exception`, like the default handler.
                     context?.exception = exception

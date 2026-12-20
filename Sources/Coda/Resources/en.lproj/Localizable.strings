@@ -1,4 +1,4 @@
-/* Coda — English localization. Keys are the Simplified Chinese source strings. */
+/* Lyra — English localization. Keys are the Simplified Chinese source strings. */
 
 /* Sidebar & navigation */
 "推荐" = "Home";
@@ -310,7 +310,7 @@
 "网页登录" = "Web";
 "登录方式" = "Sign-in method";
 "打开登录网页" = "Open Sign-in Page";
-"在平台的官方网页中登录，完成后会自动回到这里。密码只提交给平台，Coda 只保存登录凭证。" = "Sign in on the platform’s official page; you return here when done. Your password goes only to the platform, and Coda keeps only the sign-in credentials.";
+"在平台的官方网页中登录，完成后会自动回到这里。密码只提交给平台，Lyra 只保存登录凭证。" = "Sign in on the platform’s official page; you return here when done. Your password goes only to the platform, and Lyra keeps only the sign-in credentials.";
 "仅支持大陆手机号。平台可能要求先完成安全验证；收不到验证码时请改用扫码登录。" = "Mainland China numbers only. The platform may ask for a security check first. If no code arrives, sign in with a QR code.";
 "请填写 11 位大陆手机号" = "Enter an 11-digit mainland China number";
 "请填写手机号和短信中的验证码" = "Enter your number and the code from the text message";
@@ -472,8 +472,8 @@
 "可用" = "Available";
 "正在计算存储空间…" = "Calculating storage…";
 "暂时无法读取设备容量" = "Device capacity is unavailable";
-"Coda 占用" = "Coda Storage";
-"已统计的 Coda 占用" = "Measured Coda Storage";
+"Lyra 占用" = "Lyra Storage";
+"已统计的 Lyra 占用" = "Measured Lyra Storage";
 "部分存储信息不可用" = "Some storage information is unavailable";
 "应用数据" = "App Data";
 "应用、歌词、离线封面与账号资料。" = "App, lyrics, offline artwork, and account details.";
@@ -560,7 +560,7 @@
 "同步目录不可用" = "Sync folder unavailable";
 "等待 iCloud 下载" = "Waiting for iCloud download";
 "同步数据损坏" = "Sync data is damaged";
-"同步数据需要更新版本的 Coda" = "Sync data requires a newer version of Coda";
+"同步数据需要更新版本的 Lyra" = "Sync data requires a newer version of Lyra";
 "接续需要登录同一账号" = "Sign in to the same account to continue playback";
 "iCloud 账号已更改" = "iCloud account changed";
 
@@ -604,7 +604,7 @@
 "版本发布" = "Releases";
 "开源" = "Open Source";
 "开源许可与致谢" = "Open Source Licenses & Acknowledgements";
-"Coda 是开源的第三方音乐播放器，以 GNU AGPL v3.0 发布，使用并参考了多个开源项目。内容版权归原权利人所有。" = "Coda is an open-source third-party music player released under the GNU AGPL v3.0. It uses and references several open-source projects. All content rights belong to their respective owners.";
+"Lyra 是基于 Coda 的开源第三方音乐播放器，以 GNU AGPL v3.0 发布，使用并参考了多个开源项目。内容版权归原权利人所有。" = "Lyra is an open-source third-party music player based on Coda, released under the GNU AGPL v3.0. It uses and references several open-source projects. All content rights belong to their respective owners.";
 "免责声明" = "Disclaimer";
 "许可证" = "Licenses";
 "LGPL 引用的通用条款" = "General terms referenced by the LGPL";
@@ -645,7 +645,7 @@
 "播放过渡采样、调试记录与登录诊断，仅用于排查问题。" = "Transition captures, debug traces, and sign-in diagnostics, used only for troubleshooting.";
 "已下载歌曲的索引、歌词与封面，删除下载时一并移除。" = "Index, lyrics, and artwork for downloaded songs, removed along with the downloads.";
 "登录凭据、账号信息与设备标识，退出登录后删除。" = "Sign-in credentials, account info, and device identifier, removed when you sign out.";
-"Coda 程序本身，卸载应用后释放。" = "Coda itself, freed when the app is uninstalled.";
+"Lyra 程序本身，卸载应用后释放。" = "Lyra itself, freed when the app is uninstalled.";
 "偏好设置、播放队列与临时文件。" = "Preferences, playback queue, and temporary files.";
 "存储明细" = "Storage Details";
 "歌曲缓存上限" = "Song Cache Limit";
@@ -810,7 +810,7 @@
 "音源服务器出错，请稍后重试" = "The source server had an error. Please retry later.";
 "返回的不是音频，请更换音源" = "The source didn’t return audio. Try another source.";
 "无内容" = "No Content";
-"登录 Coda" = "Sign In to Coda";
+"登录 Lyra" = "Sign In to Lyra";
 "通用" = "General";
 "自定义源管理" = "Custom Sources";
 "插件" = "Plugins";

@@ -2,13 +2,16 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
-    /// A `.codaplugin` package (a zip archive), declared in Info.plist as
-    /// `wow.caicai.coda.plugin`. Looked up by extension: until Launch Services
+    /// A `.lyraplugin` / `.codaplugin` package (a zip archive), declared in Info.plist as
+    /// `com.lanrenwanji.lyra.plugin`. Looked up by extension: until Launch Services
     /// registers the declaration this is the same dynamic type the system gives
     /// the file, so the picker accepts it either way. (A type made with
     /// `conformingTo:` is a different dynamic type and greys the file out.)
-    static var codaPlugin: UTType {
-        UTType("wow.caicai.coda.plugin") ?? UTType(filenameExtension: "codaplugin") ?? .zip
+    static var pluginPackage: UTType {
+        UTType("com.lanrenwanji.lyra.plugin")
+            ?? UTType(filenameExtension: "lyraplugin")
+            ?? UTType("wow.caicai.coda.plugin")
+            ?? UTType(filenameExtension: "codaplugin") ?? .zip
     }
 }
 
@@ -29,7 +32,7 @@ final class PluginInstallFlow: ObservableObject {
 
     /// Every file stays pickable (`.item`): packages arrive with any extension
     /// or type the providing app gave them, and `PluginArchive` checks the content.
-    static let packageContentTypes: [UTType] = [.item, .data, .codaPlugin, .zip]
+    static let packageContentTypes: [UTType] = [.item, .data, .pluginPackage, .zip]
 
     func stage(_ operation: @escaping @MainActor () async throws -> StagedPlugin) {
         guard !isWorking else { return }
@@ -121,7 +124,7 @@ final class PluginInstallFlow: ObservableObject {
     }
 }
 
-/// Settings → 插件. Coda ships no plugin: everything here was added by the user.
+/// Settings → 插件. Lyra ships no plugin: everything here was added by the user.
 struct PluginsView: View {
     @ObservedObject private var manager = PluginManager.shared
     @StateObject private var flow = PluginInstallFlow()
@@ -216,7 +219,7 @@ struct PluginInstallPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert("从网址安装插件", isPresented: $flow.showsLinkPrompt) {
-                TextField("https://…/plugin.codaplugin", text: $flow.link)
+                TextField("https://…/plugin.lyraplugin", text: $flow.link)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
@@ -225,7 +228,7 @@ struct PluginInstallPresenter: ViewModifier {
                 Button("取消", role: .cancel) {}
                 Button("读取") { flow.importLink() }
             } message: {
-                Text("输入 .codaplugin 文件的 https 地址")
+                Text("输入 .lyraplugin 文件的 https 地址")
             }
             .alert("无法安装插件", isPresented: Binding(get: { flow.error != nil }, set: { if !$0 { flow.error = nil } })) {
                 Button("好", role: .cancel) {}
@@ -373,7 +376,7 @@ struct PluginApprovalView: View {
                         } header: {
                             Text("承接旧平台")
                         } footer: {
-                            Text("打开后，插件可以读取 Coda 之前保存的该平台登录凭证，免去重新登录。凭证会交给插件的作者编写的代码处理。")
+                            Text("打开后，插件可以读取 Lyra 之前保存的该平台登录凭证，免去重新登录。凭证会交给插件的作者编写的代码处理。")
                                 .font(Theme.Typography.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -386,7 +389,7 @@ struct PluginApprovalView: View {
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     } footer: {
-                        Text("Coda 只确认插件内容与作者首次安装时一致，不代表插件安全或合法。")
+                        Text("Lyra 只确认插件内容与作者首次安装时一致，不代表插件安全或合法。")
                             .font(Theme.Typography.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -606,7 +609,7 @@ struct PluginDetailView: View {
                             .foregroundStyle(.red)
                     }
                 } footer: {
-                    Text("清除数据会删除插件保存的设置、Cookie 和钥匙串凭证，不影响 Coda 之前保存的平台登录。")
+                    Text("清除数据会删除插件保存的设置、Cookie 和钥匙串凭证，不影响 Lyra 之前保存的平台登录。")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }

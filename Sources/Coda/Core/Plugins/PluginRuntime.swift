@@ -190,7 +190,7 @@ final class PluginRuntime: @unchecked Sendable {
             guard let context = JSContext(virtualMachine: JSVirtualMachine()) else {
                 throw PluginError.host("unavailable", String(localized: "无法创建脚本运行环境"))
             }
-            context.name = "Coda plugin: \(manifest.id)"
+            context.name = "Lyra plugin: \(manifest.id)"
             context.exceptionHandler = { [weak self] context, exception in
                 context?.exception = exception
                 self?.record("error", "exception: \(exception?.toString() ?? "")")
@@ -957,7 +957,7 @@ final class PluginRuntime: @unchecked Sendable {
     }
 
     static func multipart(_ fields: JSValue?) throws -> (Data, String) {
-        let boundary = "----CodaBoundary" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let boundary = "----LyraBoundary" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         var body = Data()
         let count = Int(fields?.objectForKeyedSubscript("length")?.toInt32() ?? 0)
         for index in 0..<count {

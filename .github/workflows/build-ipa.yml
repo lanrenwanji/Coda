@@ -106,7 +106,7 @@ jobs:
       - name: 打包 IPA
         run: |
           set -euo pipefail
-          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/CodaIOS.app"
+          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Lyra.app"
           test -d "$APP"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" || true
           /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist" || true

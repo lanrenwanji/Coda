@@ -53,7 +53,7 @@ private final class Household<Value: SyncedItem> {
     }
 
     func file(_ device: Device) -> URL {
-        root.appendingPathComponent("Coda/Devices/\(device.id.uuidString)/\(domain.rawValue).json")
+        root.appendingPathComponent("Lyra/Devices/\(device.id.uuidString)/\(domain.rawValue).json")
     }
 
     func tearDown() {
@@ -336,7 +336,7 @@ struct CollectionSyncTests {
         #expect(await mac.uploadNow())
         mac.setIncludesAccounts(false)
         #expect(await mac.syncNow())
-        let file = root.appendingPathComponent("Coda/Devices/\(identities[0].uuidString)/accounts.json")
+        let file = root.appendingPathComponent("Lyra/Devices/\(identities[0].uuidString)/accounts.json")
         #expect(try !String(contentsOf: file, encoding: .utf8).contains("synthetic-session"))
         #expect(await phone.syncNow())
         #expect(accounts[1].items == [first.id: first] && accounts[0].items == [first.id: first])
@@ -365,7 +365,7 @@ struct CollectionSyncTests {
         }
         #expect(await !services[0].uploadNow())
         // A retired record with cookies must not stay behind in the folder.
-        let retired = root.appendingPathComponent("Coda/Devices/\(identities[0].uuidString)/login.json")
+        let retired = root.appendingPathComponent("Lyra/Devices/\(identities[0].uuidString)/login.json")
         try FileManager.default.createDirectory(at: retired.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("{}".utf8).write(to: retired)
         for service in services {
@@ -373,7 +373,7 @@ struct CollectionSyncTests {
             await service.setForeground(false)
         }
         #expect(!FileManager.default.fileExists(atPath: retired.path))
-        #expect(services[0].directoryName == "Coda")
+        #expect(services[0].directoryName == "Lyra")
         let account = SyncedAccount.fixture("1")
         lists[0].items = [account.id: account]
         #expect(await services[0].uploadNow())

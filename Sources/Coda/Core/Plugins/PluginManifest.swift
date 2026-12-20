@@ -107,13 +107,13 @@ struct PluginManifest: Codable, Hashable, Sendable {
             case .invalidSourceID(let id): return String(localized: "平台 id 无效：\(id)")
             case .duplicateSource(let id): return String(localized: "平台 id 重复：\(id)")
             case .noSources: return String(localized: "插件没有声明任何平台或音源")
-            case .unknownCapability(let id): return String(localized: "当前版本的 Coda 不支持能力 \(id)")
+            case .unknownCapability(let id): return String(localized: "当前版本的 Lyra 不支持能力 \(id)")
             case .unknownPermission(let name): return String(localized: "未知的权限：\(name)")
             case .invalidMain: return String(localized: "插件入口文件无效")
             case .invalidVersion(let value): return String(localized: "版本号无效：\(value)")
             case .legacyNotASource(let id): return String(localized: "承接的旧平台 \(id) 不是插件声明的平台")
             case .unknownLegacyPlatform(let id): return String(localized: "没有可承接的旧平台 \(id)")
-            case .hostTooOld(let range): return String(localized: "需要 Coda \(range)")
+            case .hostTooOld(let range): return String(localized: "需要 Lyra \(range)")
             }
         }
     }

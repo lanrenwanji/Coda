@@ -15,6 +15,7 @@ targets:
   CodaIOS:
     type: application
     platform: iOS
+    productName: Lyra
     sources:
       - path: "../Sources/iOS&iPadOS/CodaIOSApp.swift"
       - path: CodaIOS/Assets.xcassets
@@ -42,6 +43,7 @@ targets:
         # settings override xcconfig, which would pin the entitlements file and
         # silently defeat the CarPlay overlay in Config/Shared.xcconfig. The
         # setting lives there instead, behind $(CODA_ENTITLEMENTS_FILE).
+        PRODUCT_MODULE_NAME: CodaIOS
         ENABLE_PREVIEWS: YES
       configs:
         Debug:
@@ -58,11 +60,11 @@ targets:
     settings:
       base:
         PRODUCT_NAME: LyraLiveActivity
-        PRODUCT_BUNDLE_IDENTIFIER: com.lanrenwanji.coda.LiveActivity
+        PRODUCT_BUNDLE_IDENTIFIER: com.lanrenwanji.lyra.LiveActivity
         INFOPLIST_FILE: LyraLiveActivity/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "0.1.8"
-        CURRENT_PROJECT_VERSION: "43"
+        CURRENT_PROJECT_VERSION: "44"
         IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"

@@ -3,7 +3,7 @@ import Foundation
 enum CodaPaths {
     static var applicationSupport: URL {
         #if DEBUG
-        if let path = Bundle.main.object(forInfoDictionaryKey: "CodaTestingDirectory") as? String {
+        if let path = Bundle.main.object(forInfoDictionaryKey: "LyraTestingDirectory") as? String {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
         #endif
@@ -26,8 +26,8 @@ enum CodaPaths {
 
     static var isOfflineUITest: Bool {
         #if DEBUG
-        return Bundle.main.object(forInfoDictionaryKey: "CodaTestingDirectory") is String
-            && Bundle.main.object(forInfoDictionaryKey: "CodaOfflineUITest") as? Bool == true
+        return Bundle.main.object(forInfoDictionaryKey: "LyraTestingDirectory") is String
+            && Bundle.main.object(forInfoDictionaryKey: "LyraOfflineUITest") as? Bool == true
         #else
         return false
         #endif
@@ -41,7 +41,7 @@ enum CodaPaths {
     }
 
     /// Where downloaded songs live under readable names: on iOS a folder in
-    /// Documents, which the Files app shows under On My iPhone ▸ Coda. The
+    /// Documents, which the Files app shows under On My iPhone ▸ Lyra. The
     /// Mac keeps them in the private store.
     static var publicDownloads: URL? {
         #if os(iOS)

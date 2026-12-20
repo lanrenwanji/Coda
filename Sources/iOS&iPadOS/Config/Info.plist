@@ -38,22 +38,22 @@
     <array>
         <dict>
             <key>CFBundleURLName</key>
-            <string>com.lanrenwanji.coda</string>
+            <string>com.lanrenwanji.lyra</string>
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>lyra</string>
             </array>
         </dict>
     </array>
-    <!-- .codaplugin packages (Settings ▸ 插件 ▸ 从文件安装). Without this the
+    <!-- .lyraplugin / .codaplugin packages (Settings ▸ 插件 ▸ 从文件安装). Without this the
          file picker sees them as an unknown type and greys them out. -->
     <key>UTExportedTypeDeclarations</key>
     <array>
         <dict>
             <key>UTTypeIdentifier</key>
-            <string>wow.caicai.coda.plugin</string>
+            <string>com.lanrenwanji.lyra.plugin</string>
             <key>UTTypeDescription</key>
-            <string>Coda Plugin</string>
+            <string>Lyra Plugin</string>
             <key>UTTypeConformsTo</key>
             <array>
                 <string>public.zip-archive</string>
@@ -63,13 +63,14 @@
             <dict>
                 <key>public.filename-extension</key>
                 <array>
+                    <string>lyraplugin</string>
                     <string>codaplugin</string>
                 </array>
             </dict>
         </dict>
     </array>
     <!-- Expose the app's Documents folder in the Files app (On My iPhone ▸
-         Coda) so a downloaded update IPA is findable and can be imported into
+         Lyra) so a downloaded update IPA is findable and can be imported into
          a signing tool. (#73, #50) -->
     <key>UIFileSharingEnabled</key>
     <true/>
@@ -83,12 +84,12 @@
     <!-- Custom keys cannot come from INFOPLIST_KEY_ build settings (Xcode only
          maps keys it knows), so they are declared here and expanded from
          Config/AppIdentity.xcconfig at build time. -->
-    <key>CodaReleaseRepository</key>
+    <key>LyraReleaseRepository</key>
     <string>$(CODA_REPOSITORY)</string>
-    <key>CodaDeveloperName</key>
+    <key>LyraDeveloperName</key>
     <string>$(CODA_DEVELOPER_NAME)</string>
     <!-- 二改：测试版编号，仅改 BETA_NUMBER 即 beta 后面的数字 -->
-    <key>CodaBetaNumber</key>
+    <key>LyraBetaNumber</key>
     <string>$(BETA_NUMBER)</string>
     <!-- CarPlay is deliberately absent from this file. UISupportsCarPlay and the
          CPTemplateApplicationSceneSessionRoleApplication scene declaration are injected

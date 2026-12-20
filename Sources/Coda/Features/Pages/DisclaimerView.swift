@@ -3,7 +3,7 @@ import SwiftUI
 /// Full disclaimer text. Bump `version` whenever the terms change in substance:
 /// every user is asked to accept again on next launch.
 enum Disclaimer {
-    static let version = 5
+    static let version = 6
     static let acceptedVersionKey = "disclaimer.acceptedVersion"
 
     struct Clause: Identifiable {
@@ -12,11 +12,11 @@ enum Disclaimer {
         let body: String
     }
 
-    static let summary = "使用 Coda 前请阅读以下条款，点按“同意并继续”即表示接受。"
+    static let summary = "使用 Lyra 前请阅读以下条款，点按“同意并继续”即表示接受。"
 
     static let clauses: [Clause] = [
         Clause(id: 1, title: "软件性质",
-               body: "Coda 是开源的第三方音乐播放器，本身不提供任何音乐内容。"),
+               body: "Lyra 是基于 Coda 的开源第三方音乐播放器，本身不提供任何音乐内容。"),
         Clause(id: 2, title: "插件与音源",
                body: "插件和音源脚本来自第三方，会联网并可能使用你的账号信息，请只使用你信任的来源。由此导致的账号受限等风险由你承担。"),
         Clause(id: 3, title: "版权与用途",
@@ -85,7 +85,7 @@ struct DisclaimerView: View {
         .alert("需要同意免责声明", isPresented: $showsDeclineNotice) {
             Button("返回阅读", role: .cancel) {}
         } message: {
-            Text("同意后才能使用 Coda。如不同意，请关闭并删除本应用。")
+            Text("同意后才能使用 Lyra。如不同意，请关闭并删除本应用。")
         }
     }
 

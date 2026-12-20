@@ -1,20 +1,21 @@
 # 开源仓库与第三方参考索引
 
-本目录汇总 Coda 使用或参考的全部开源仓库。各条目的详细修改说明、参考版本与许可证全文见对应的说明文件。新增引用时，请同步更新本索引和对应说明。
+本目录汇总 Lyra 使用或参考的全部开源仓库。各条目的详细修改说明、参考版本与许可证全文见对应的说明文件。新增引用时，请同步更新本索引和对应说明。
 
 ## 1. 派生来源
 
 | 仓库 | 许可证 | 说明 |
 | --- | --- | --- |
-| [missuo/kumone](https://github.com/missuo/kumone) | LGPL-3.0（[Kumone-LGPL-3.0.txt](Kumone-LGPL-3.0.txt)） | Coda 的上游项目。保留原作者版权；派生前的版本历史见[上游变更记录](https://github.com/missuo/kumone/blob/main/CHANGELOG.md)。 |
+| [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) | AGPL-3.0-or-later（[LICENSE](../LICENSE)） | Lyra 基于 Coda 二改而来。感谢原项目及其作者；保留原版权与许可声明。 |
+| [missuo/kumone](https://github.com/missuo/kumone) | LGPL-3.0（[Kumone-LGPL-3.0.txt](Kumone-LGPL-3.0.txt)） | Lyra 的上游项目。保留原作者版权；派生前的版本历史见[上游变更记录](https://github.com/missuo/kumone/blob/main/CHANGELOG.md)。 |
 
 ## 2. 本仓库中集成或改编的代码与资源
 
 这些仓库的代码、算法或素材在本仓库中，分发时需遵守其许可证。
 
-| 仓库 | 版本 | 许可证 | 在 Coda 中的位置 | 说明文件 |
+| 仓库 | 版本 | 许可证 | 在 Lyra 中的位置 | 说明文件 |
 | --- | --- | --- | --- | --- |
-| [dimitris-c/AudioStreaming](https://github.com/dimitris-c/AudioStreaming) | 1.2.8 `4d9bb98` | MIT | `Sources/Coda/Core/Player/Streaming`（Mac 与 iOS 播放） | [AudioStreaming.md](AudioStreaming.md) |
+| [dimitris-c/AudioStreaming](https://github.com/dimitris-c/AudioStreaming) | 1.2.8 `4d9bb98` | MIT | `Sources/Lyra/Core/Player/Streaming`（Mac 与 iOS 播放） | [AudioStreaming.md](AudioStreaming.md) |
 | [youshen2/MeloX](https://github.com/youshen2/MeloX) | `a41ea0e`、`09713ed`、`8dc1142` | GPL-3.0-only | `Core/Player/Lyrics`、`Core/Decryption` 的 QRC 解码、`LyricsCursor`、`DesktopLyricScrollTransition`、歌词排版；`Core/Player/AutoMix`（双轨播放引擎与 AutoMix） | [MeloX.md](MeloX.md) |
 | [mjhydri/BeatNet](https://github.com/mjhydri/BeatNet)（经 MeloX 转换为 Core ML） | MeloX `8dc1142` | CC BY 4.0 | `Core/Player/AutoMix/BeatNet/BeatNetBDA.mlmodelc` | [BeatNet.md](BeatNet.md) |
 | [XIaodou0416/Beans-Music](https://github.com/XIaodou0416/Beans-Music) | `f988131` | MIT | `ProviderModels.swift`、`ProviderRequestError.swift` | [Beans-Music.md](Beans-Music.md) |
@@ -82,7 +83,7 @@
 
 ## 许可证说明
 
-Coda 整体以 AGPL-3.0-or-later 发布（[LICENSE](../LICENSE)）。各来源的许可关系：
+Lyra 整体以 AGPL-3.0-or-later 发布（[LICENSE](../LICENSE)）。各来源的许可关系：
 
 - Kumone（LGPL-3.0）：LGPL-3.0 允许改按 GPL / AGPL 分发，原文保留在 [Kumone-LGPL-3.0.txt](Kumone-LGPL-3.0.txt)。
 - MeloX（GPL-3.0-only）：改编文件保持 GPL-3.0-only 并带 SPDX 文件头，全文见 [COPYING](../COPYING)；GPL-3.0 第 13 条允许与 AGPL-3.0 代码组合。

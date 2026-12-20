@@ -72,7 +72,7 @@ import AppIntents
 
 struct CodaPlayIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "播放"
-    static let description = IntentDescription("让 Coda 从暂停的位置继续播放")
+    static let description = IntentDescription("让 Lyra 从暂停的位置继续播放")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         try await CodaIntentBridge.play()
@@ -82,7 +82,7 @@ struct CodaPlayIntent: AudioPlaybackIntent {
 
 struct CodaPauseIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "暂停"
-    static let description = IntentDescription("暂停 Coda 正在播放的歌")
+    static let description = IntentDescription("暂停 Lyra 正在播放的歌")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         await CodaIntentBridge.pause()
@@ -92,7 +92,7 @@ struct CodaPauseIntent: AudioPlaybackIntent {
 
 struct CodaPlayPauseIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "播放暂停"
-    static let description = IntentDescription("在 Coda 里切换播放与暂停")
+    static let description = IntentDescription("在 Lyra 里切换播放与暂停")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         await CodaIntentBridge.togglePlayPause()
@@ -102,7 +102,7 @@ struct CodaPlayPauseIntent: AudioPlaybackIntent {
 
 struct CodaPlayLikedIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "播放我喜欢的音乐"
-    static let description = IntentDescription("把「我喜欢的音乐」整张列表放进 Coda 播放")
+    static let description = IntentDescription("把「我喜欢的音乐」整张列表放进 Lyra 播放")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         try await CodaIntentBridge.playLikedSongs()
@@ -112,7 +112,7 @@ struct CodaPlayLikedIntent: AudioPlaybackIntent {
 
 struct CodaPlayDailyIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "播放每日推荐"
-    static let description = IntentDescription("取今天的每日推荐并在 Coda 里播放")
+    static let description = IntentDescription("取今天的每日推荐并在 Lyra 里播放")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         try await CodaIntentBridge.playDailySongs()
@@ -122,7 +122,7 @@ struct CodaPlayDailyIntent: AudioPlaybackIntent {
 
 struct CodaPlayRadioIntent: AudioPlaybackIntent {
     static let title: LocalizedStringResource = "播放猜你喜欢"
-    static let description = IntentDescription("开启 Coda 的私人漫游，按口味连续放歌")
+    static let description = IntentDescription("开启 Lyra 的私人漫游，按口味连续放歌")
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         await CodaIntentBridge.playRadio()

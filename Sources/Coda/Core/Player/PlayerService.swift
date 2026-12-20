@@ -3088,7 +3088,7 @@ final class PlayerService: ObservableObject {
 
     private static var stateFileURL: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Coda", isDirectory: true)
+            .appendingPathComponent(CodaIdentity.namespace, isDirectory: true)
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         return support.appendingPathComponent("player-state.json")
     }

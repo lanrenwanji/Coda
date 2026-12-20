@@ -68,7 +68,7 @@ struct PlatformLoginSheet: View {
             Image(systemName: "globe")
                 .font(.system(size: 34)).foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            Text("在平台的官方网页中登录，完成后会自动回到这里。密码只提交给平台，Coda 只保存登录凭证。")
+            Text("在平台的官方网页中登录，完成后会自动回到这里。密码只提交给平台，Lyra 只保存登录凭证。")
                 .font(Theme.Typography.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             LoginMessage(text: login.message)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Coda with SwiftPM and wraps the product into a .app bundle.
+# Builds Lyra with SwiftPM and wraps the product into a .app bundle.
 # Usage: Scripts/build-app.sh [debug|release]
 set -euo pipefail
 
@@ -167,7 +167,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
-    <key>NSHumanReadableCopyright</key><string>© 2026 Coda contributors; based on Kumone © 2026 missuo</string>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Lyra contributors; based on Coda © 2026 Wow-CaiCai; based on Kumone © 2026 missuo</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>
@@ -177,8 +177,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <key>UTExportedTypeDeclarations</key>
     <array>
         <dict>
-            <key>UTTypeIdentifier</key><string>wow.caicai.coda.plugin</string>
-            <key>UTTypeDescription</key><string>Coda Plugin</string>
+            <key>UTTypeIdentifier</key><string>com.lanrenwanji.lyra.plugin</string>
+            <key>UTTypeDescription</key><string>Lyra Plugin</string>
             <key>UTTypeConformsTo</key>
             <array>
                 <string>public.zip-archive</string>
@@ -187,16 +187,16 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
             <key>UTTypeTagSpecification</key>
             <dict>
                 <key>public.filename-extension</key>
-                <array><string>codaplugin</string></array>
+                <array><string>lyraplugin</string><string>codaplugin</string></array>
             </dict>
         </dict>
     </array>
-    <key>CodaGitCommit</key><string>$GIT_COMMIT</string>
+    <key>LyraGitCommit</key><string>$GIT_COMMIT</string>
     <key>SUFeedURL</key><string>$SPARKLE_FEED_URL</string>
     <key>SUPublicEDKey</key><string>$SPARKLE_PUBLIC_ED_KEY</string>
     <key>SUEnableAutomaticChecks</key><false/>
-    <key>CodaReleaseRepository</key><string>$REPO</string>
-    <key>CodaDeveloperName</key><string>$DEVELOPER_NAME</string>
+    <key>LyraReleaseRepository</key><string>$REPO</string>
+    <key>LyraDeveloperName</key><string>$DEVELOPER_NAME</string>
 </dict>
 </plist>
 PLIST

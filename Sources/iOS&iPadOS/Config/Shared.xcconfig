@@ -8,16 +8,17 @@
 // ==========================================
 #include "../../../Config/AppIdentity.xcconfig"
 CODA_IOS_CONFIG_DIR = $(SRCROOT)/../Sources/iOS&iPadOS/Config
-PRODUCT_NAME = CodaIOS
+PRODUCT_NAME = Lyra
+PRODUCT_MODULE_NAME = CodaIOS
 PRODUCT_BUNDLE_IDENTIFIER = $(CODA_BUNDLE_IDENTIFIER)
 // PRODUCT_DISPLAY_NAME is not a real build setting; the Home Screen
 // name comes from CFBundleDisplayName.
 INFOPLIST_KEY_CFBundleDisplayName = $(CODA_APP_NAME)
-// CodaReleaseRepository and CodaDeveloperName are declared in Config/Info.plist.
+// LyraReleaseRepository and LyraDeveloperName are declared in Config/Info.plist.
 MARKETING_VERSION = 0.1.8
 // 二改：测试版显示为「0.1.8 beta1」，后续版本只递增 beta 后的数字。
-BETA_NUMBER = 32
-CURRENT_PROJECT_VERSION = 43
+BETA_NUMBER = 33
+CURRENT_PROJECT_VERSION = 44
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
 

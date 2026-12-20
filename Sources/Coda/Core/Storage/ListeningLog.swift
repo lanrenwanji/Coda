@@ -94,7 +94,7 @@ enum ListeningLogError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .newerFormat: return String(localized: "听歌记录来自更新版本的 Coda，请先更新应用")
+        case .newerFormat: return String(localized: "听歌记录来自更新版本的 Lyra，请先更新应用")
         case .ownDevice: return String(localized: "这是本机的听歌记录")
         }
     }

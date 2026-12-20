@@ -339,12 +339,12 @@ struct IOSMiniPlayerBar: View {
     }
 
     private var barSubtitle: String {
-        guard let track = player.currentTrack else { return "Coda" }
+        guard let track = player.currentTrack else { return "Lyra" }
         if currentLyric != nil {
             let parts = [track.name, track.artistNames].filter { !$0.isEmpty }
-            return parts.isEmpty ? "Coda" : parts.joined(separator: " · ")
+            return parts.isEmpty ? "Lyra" : parts.joined(separator: " · ")
         }
-        return track.artistNames.isEmpty ? "Coda" : track.artistNames
+        return track.artistNames.isEmpty ? "Lyra" : track.artistNames
     }
 
     private var currentLyric: String? {

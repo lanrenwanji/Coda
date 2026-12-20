@@ -1,1 +1,1 @@
-2026-12-20 beta32 fix-lockscreen-motion-cover
+2026-12-20 beta33 rebrand-repo-and-ipa-to-lyra

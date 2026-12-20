@@ -2,17 +2,17 @@ import Foundation
 import Testing
 @testable import CodaCore
 
-@Suite("Coda product isolation")
+@Suite("Lyra product isolation")
 struct CodaIdentityTests {
     @Test func releasesAndDevelopmentHaveSeparateNamespaces() {
-        #expect(CodaIdentity.namespace(for: "com.lanrenwanji.coda") == "com.lanrenwanji.coda")
-        #expect(CodaIdentity.namespace(for: "com.lanrenwanji.coda.dev") == "com.lanrenwanji.coda.dev")
-        #expect(CodaIdentity.namespace(for: "sb.moe.kumone.dev") == "com.lanrenwanji.coda")
-        #expect(CodaIdentity.namespace(for: nil) == "com.lanrenwanji.coda")
+        #expect(CodaIdentity.namespace(for: "com.lanrenwanji.lyra") == "com.lanrenwanji.lyra")
+        #expect(CodaIdentity.namespace(for: "com.lanrenwanji.lyra.dev") == "com.lanrenwanji.lyra.dev")
+        #expect(CodaIdentity.namespace(for: "sb.moe.kumone.dev") == "com.lanrenwanji.lyra")
+        #expect(CodaIdentity.namespace(for: nil) == "com.lanrenwanji.lyra")
         // Development builds on every device share one sync folder.
-        #expect(CodaIdentity.syncDirectoryName(for: "com.lanrenwanji.coda.dev") == "Coda Dev")
-        #expect(CodaIdentity.syncDirectoryName(for: "com.lanrenwanji.coda.dev2") == "Coda Dev")
-        #expect(CodaIdentity.syncDirectoryName(for: "com.lanrenwanji.coda") == "Coda")
+        #expect(CodaIdentity.syncDirectoryName(for: "com.lanrenwanji.lyra.dev") == "Lyra Dev")
+        #expect(CodaIdentity.syncDirectoryName(for: "com.lanrenwanji.lyra.dev2") == "Lyra Dev")
+        #expect(CodaIdentity.syncDirectoryName(for: "com.lanrenwanji.lyra") == "Lyra")
         #expect(CodaPaths.applicationSupport.lastPathComponent == CodaIdentity.namespace)
         #expect(CodaPaths.imageCache.path.contains(CodaIdentity.namespace + "/images"))
     }

@@ -9,10 +9,10 @@ public enum CodaIntentError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notLoggedIn: return String(localized: "先登录 Coda，才能播放我喜欢的音乐")
+        case .notLoggedIn: return String(localized: "先登录 Lyra，才能播放我喜欢的音乐")
         case .noLikedList: return String(localized: "没找到「我喜欢的音乐」")
         case .emptyList: return String(localized: "这个列表里还没有歌")
-        case .nothingToPlay: return String(localized: "现在没有可播放的歌，先打开 Coda 选一首")
+        case .nothingToPlay: return String(localized: "现在没有可播放的歌，先打开 Lyra 选一首")
         }
     }
 }

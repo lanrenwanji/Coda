@@ -55,7 +55,7 @@ struct AboutSections: View {
         } header: {
             SettingsPageHeader("关于")
         } footer: {
-            Text("Coda 是开源的第三方音乐播放器，以 GNU AGPL v3.0 发布，使用并参考了多个开源项目。内容版权归原权利人所有。")
+            Text("Lyra 是基于 Coda 的开源第三方音乐播放器，以 GNU AGPL v3.0 发布，使用并参考了多个开源项目。内容版权归原权利人所有。")
         }
     }
 }
@@ -174,7 +174,7 @@ private struct AboutLinkRow: View {
     }
 }
 
-/// Coda's own licenses plus the acknowledgement index from ThirdPartyNotices.
+/// Lyra's own licenses plus the acknowledgement index from ThirdPartyNotices.
 struct OpenSourceLicensesView: View {
     private let info = AppAboutInfo()
     private let groups = BundledLegalDocument.thirdPartyNotices.text.map(ThirdPartyNotices.parse) ?? []
@@ -185,7 +185,7 @@ struct OpenSourceLicensesView: View {
         Form {
             Group {
                 Section {
-                    documentRow(.license, title: "Coda", license: "GNU AGPL v3.0")
+                    documentRow(.license, title: "Lyra", license: "GNU AGPL v3.0")
                     documentRow(.copying, title: "GNU GPL v3.0", license: "LGPL 引用的通用条款")
                     documentRow(.thirdPartyNotices, title: "第三方声明", license: "完整的引用说明与修改记录")
                 } header: {
