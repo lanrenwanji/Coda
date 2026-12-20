@@ -779,6 +779,7 @@ final class LyraLiveAirPlayPresenter: NSObject {
     func present() {
         guard let window = keyWindow() else { return }
         if controls != nil { dismiss(); return }
+        MainActor.assumeIsolated { NowPlayingManager.shared.prepareForSystemPresentation() }
         let box = UIView(frame: CGRect(
             x: window.bounds.midX - 22,
             y: window.bounds.midY - 22,

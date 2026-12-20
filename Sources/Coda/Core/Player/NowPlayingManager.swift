@@ -202,25 +202,45 @@ final class NowPlayingManager {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
+    /// 二改 beta26：系统隔空播放面板打开时，用当前真实播放状态刷新 Now Playing，
+    /// 避免播放中面板显示「未在播放」。
+    func prepareForSystemPresentation() {
+        let playing = player?.isPlaying == true
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        UIApplication.shared.beginReceivingRemoteControlEvents()
+        #endif
+        guard !info.isEmpty else { return }
+        if let progress = player?.progress {
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
+        }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
+    }
+
     func updateMetadata(for track: Track, duration: TimeInterval) {
         baseArtist = track.artistNames
         #if os(iOS)
         artworkTrackID = track.id
         latestArtworkImage = nil
         #endif
+        let playing = player?.isPlaying ?? true
         info = [
             MPMediaItemPropertyTitle: track.name,
             MPMediaItemPropertyArtist: track.artistNames,
             MPMediaItemPropertyAlbumTitle: track.album.name,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: 0.0,
-            MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             // Declare the session as audio so system surfaces treat it as a
             // complete now-playing app (best-effort hardening for #36/#40).
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        MPNowPlayingInfoCenter.default().playbackState = .playing
+        MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
         refreshLikeState()
 
         artworkTask?.cancel()
@@ -353,10 +373,14 @@ final class NowPlayingManager {
     #endif
 
     func updateElapsed(_ elapsed: TimeInterval, rate: Double) {
+        // 二改 beta26：播放状态以播放器真实 isPlaying 为准，不再被引擎瞬时
+        // rate=0（缓冲/seek/加载回调）误判成暂停导致系统面板显示「未在播放」。
+        let playing = player?.isPlaying ?? (rate > 0)
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
-        info[MPNowPlayingInfoPropertyPlaybackRate] = rate
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? max(rate, 1.0) : 0.0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
+        MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
     }
 
     func clear() {
