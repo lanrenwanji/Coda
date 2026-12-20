@@ -1034,7 +1034,7 @@ struct NowPlayingView: View {
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 17, height: 12)
+                    .frame(width: 14, height: 14)
             }) {
                 selectPortraitMode(.lyrics)
             }

@@ -82,6 +82,7 @@ final class MotionCoverModel: ObservableObject {
 
 /// 二改 beta25：动态全屏封面与静态一致——整屏虚化视频作氛围背景，
 /// 前景是完整的 1:1 方形清晰视频，空余区域全部由虚化背景填充。
+/// 二改 beta27：前景上下边缘使用与静态封面相同的羽化过渡。
 struct NowPlayingMotionCover: View {
     let cover: MotionCover
     let playing: Bool
@@ -102,6 +103,7 @@ struct NowPlayingMotionCover: View {
                 LoopingVideo(url: cover.url, playing: playing, onReady: onReady)
                     .frame(width: artworkSide, height: artworkSide)
                     .clipped()
+                    .mask(FullBleedArtworkFeatherMask())
                     .position(x: size.width / 2, y: topInset + artworkSide / 2)
             }
             .frame(width: size.width, height: size.height)

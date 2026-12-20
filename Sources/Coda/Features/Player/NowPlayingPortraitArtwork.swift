@@ -70,6 +70,32 @@ struct NowPlayingPortraitArtwork: View {
     }
 }
 
+/// 二改 beta27：全屏清晰封面的上下边缘羽化遮罩。
+/// 中间保持完全清晰，顶部/底部逐步透明，露出下面同图的虚化背景，
+/// 形成锁屏封面从清晰画面到模糊环境背景的无缝过渡。
+struct FullBleedArtworkFeatherMask: View {
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.00),
+                .init(color: .white.opacity(0.05), location: 0.035),
+                .init(color: .white.opacity(0.24), location: 0.075),
+                .init(color: .white.opacity(0.62), location: 0.12),
+                .init(color: .white.opacity(0.88), location: 0.165),
+                .init(color: .white, location: 0.21),
+                .init(color: .white, location: 0.71),
+                .init(color: .white.opacity(0.88), location: 0.78),
+                .init(color: .white.opacity(0.62), location: 0.84),
+                .init(color: .white.opacity(0.24), location: 0.91),
+                .init(color: .white.opacity(0.05), location: 0.965),
+                .init(color: .clear, location: 1.00),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+}
+
 /// 二改 beta25：全屏静态封面保持原始 1:1 方形，不再按 3:4 裁切；
 /// 没有封面的区域使用同一封面整屏高斯虚化铺底，与锁屏封面层次一致。
 struct NowPlayingFullBleedArtwork: View {
@@ -92,13 +118,16 @@ struct NowPlayingFullBleedArtwork: View {
                         .scaleEffect(1.18)
                         .blur(radius: 32)
                     Color.black.opacity(0.16)
-                    // 锁屏同款清晰封面：完整 1:1 方形，满宽展示不裁左右
+                    // 锁屏同款清晰封面：完整 1:1 方形，满宽展示不裁左右；
+                    // 二改 beta27：顶部和底部做柔和羽化过渡，让清晰封面自然融入虚化背景，
+                    // 消除方形封面边缘的硬切横线（锁屏同款过渡）。
                     Image(platformImage: image)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fill)
                         .frame(width: artworkSide, height: artworkSide)
                         .clipped()
+                        .mask(FullBleedArtworkFeatherMask())
                         .position(x: size.width / 2, y: topInset + artworkSide / 2)
                 } else {
                     Image(systemName: "music.note")
