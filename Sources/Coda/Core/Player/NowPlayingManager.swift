@@ -459,7 +459,6 @@ final class NowPlayingManager {
     }
 
     #if os(iOS) && compiler(>=6.2)
-    @available(iOS 26.0, *)
     nonisolated private static func videoAspectRatio(of url: URL) async -> CGFloat? {
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
