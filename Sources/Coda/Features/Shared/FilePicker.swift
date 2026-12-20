@@ -63,12 +63,14 @@ final class FilePicker: ObservableObject {
 
     private func presentDocumentPicker(_ request: Request) {
         guard let presenter = Self.topViewController() else {
+            RunLog.warning(.storage, "文件选择器无法找到顶层页面")
             request.completion(.failure(CocoaError(.fileReadUnknown)))
             return
         }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes,
                                                     asCopy: request.asCopy)
         picker.allowsMultipleSelection = request.allowsMultipleSelection && !request.picksFolder
+        RunLog.info(.storage, "打开文件选择器：类型=\(request.allowedContentTypes.map(\.identifier).joined(separator: ","))，文件夹=\(request.picksFolder)，多选=\(picker.allowsMultipleSelection)")
         let delegate = PickerDelegate { [weak self] urls in
             guard let self else { return }
             self.pickerDelegate = nil
@@ -95,11 +97,30 @@ final class FilePicker: ObservableObject {
         init(onFinish: @escaping @MainActor ([URL]?) -> Void) { self.onFinish = onFinish }
 
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            MainActor.assumeIsolated { onFinish(urls) }
+            RunLog.info(.storage, "文件选择器返回 \(urls.count) 项：\(Self.summary(urls))")
+            let onFinish = self.onFinish
+            Task { @MainActor in onFinish(urls) }
+        }
+
+        /// iOS 27 的文件夹单选模式会回调旧版单选方法；两个回调都接上，
+        /// 避免只有数组回调时「打开」后没有任何结果。
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentAt url: URL) {
+            RunLog.info(.storage, "文件选择器返回单选 1 项：\(Self.summary([url]))")
+            let onFinish = self.onFinish
+            Task { @MainActor in onFinish([url]) }
         }
 
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-            MainActor.assumeIsolated { onFinish(nil) }
+            RunLog.info(.storage, "文件选择器已取消")
+            let onFinish = self.onFinish
+            Task { @MainActor in onFinish(nil) }
+        }
+
+        private static func summary(_ urls: [URL]) -> String {
+            urls.map { url in
+                let directory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? "目录" : "文件"
+                return "\(directory) \(url.lastPathComponent.isEmpty ? "未命名" : url.lastPathComponent)"
+            }.joined(separator: "、")
         }
     }
     #endif

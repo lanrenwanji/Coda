@@ -16,8 +16,8 @@ INFOPLIST_KEY_CFBundleDisplayName = $(CODA_APP_NAME)
 // LyraReleaseRepository and LyraDeveloperName are declared in Config/Info.plist.
 MARKETING_VERSION = 0.1.8
 // 二改：测试版显示为「0.1.8 beta1」，后续版本只递增 beta 后的数字。
-BETA_NUMBER = 51
-CURRENT_PROJECT_VERSION = 62
+BETA_NUMBER = 52
+CURRENT_PROJECT_VERSION = 63
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
 

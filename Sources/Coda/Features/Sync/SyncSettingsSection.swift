@@ -126,7 +126,10 @@ struct SyncSettingsSection: View {
         fileImporter.present([.folder], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let directories):
-                guard let directory = directories.first else { return }
+                guard let directory = directories.first else {
+                    connectionError = String(localized: "没有获取到所选文件夹，请重试")
+                    return
+                }
                 connectionError = nil
                 // 在 picker 回调里同步开启安全作用域，避免等待异步任务时
                 // File Provider 的临时授权失效；随后由同步仓库接管并在断开时释放。

@@ -148,7 +148,10 @@ struct LocalMusicView: View {
         filePicker.present([.folder], allowsMultipleSelection: false) { result in
             switch result {
             case .success(let urls):
-                guard !urls.isEmpty else { return }
+                guard !urls.isEmpty else {
+                    ToastCenter.shared.show(String(localized: "没有获取到所选文件夹，请重试"))
+                    return
+                }
                 Task { await store.addFolders(urls) }
             case .failure(let error):
                 if (error as? CocoaError)?.code != .userCancelled {
