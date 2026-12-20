@@ -1,1 +1,1 @@
-2026-12-20 beta33 rebrand-repo-and-ipa-to-lyra
+2026-12-20 beta34 lockscreen-dynamic-cover-original-video

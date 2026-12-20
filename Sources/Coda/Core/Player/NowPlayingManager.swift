@@ -234,6 +234,12 @@ final class NowPlayingManager {
         latestArtworkImage = nil
         #endif
         let playing = player?.isPlaying ?? true
+        let previousAnimatedArtwork: Any?
+        if #available(iOS 26.0, *) {
+            previousAnimatedArtwork = info[MPNowPlayingInfoProperty3x4AnimatedArtwork]
+        } else {
+            previousAnimatedArtwork = nil
+        }
         info = [
             MPMediaItemPropertyTitle: track.name,
             MPMediaItemPropertyArtist: track.artistNames,
@@ -246,6 +252,12 @@ final class NowPlayingManager {
             // complete now-playing app (best-effort hardening for #36/#40).
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
+        // 二改 beta34：切歌时先保留上一首的 3:4 全屏封面，等新封面准备好再原子替换；
+        // 中途删掉这个 key 会让 iOS 26 锁屏直接退出全屏封面模式。
+        if #available(iOS 26.0, *), let previousAnimatedArtwork,
+           track.album.picUrl?.isEmpty == false || SettingsManager.shared.motionCoverEnabled {
+            info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = previousAnimatedArtwork
+        }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
         lastReportedElapsed = 0
@@ -270,7 +282,12 @@ final class NowPlayingManager {
                     let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                     self.info[MPMediaItemPropertyArtwork] = artwork
                     self.latestArtworkImage = image
-                    MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
+                    // 二改 beta34：3:4 全屏动态封面已发布后，绝不能再单独改写
+                    // MPMediaItemPropertyArtwork，否则 iOS 26 会把锁屏踢出全屏封面模式，
+                    // 表现为只剩静态封面、动态封面不动。只合并进 info，等下一次整包提交。
+                    if self.info[MPNowPlayingInfoProperty3x4AnimatedArtwork] == nil {
+                        MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
+                    }
                 }
                 if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {
                     apply(image)
@@ -278,43 +295,41 @@ final class NowPlayingManager {
             }
         }
         // 二改：iOS 26 锁屏全屏动态封面（MPMediaItemAnimatedArtwork，3:4 竖版）。
-        prepareAnimatedArtwork(for: track)
+        prepareAnimatedArtwork(for: track, keepExisting: true)
     }
 
     /// 二改：iOS 26 锁屏全屏封面。无论是否有动态封面，都给系统提供一份
     /// 3:4 的 `MPMediaItemAnimatedArtwork`（封面 aspect-fill 满屏铺满），
     /// 这样锁屏上点封面即可进入系统全屏封面；匹配到动态封面后换成动态视频。
-    private func prepareAnimatedArtwork(for track: Track?) {
+    private func prepareAnimatedArtwork(for track: Track?, keepExisting: Bool = false) {
         motionTask?.cancel()
         motionTask = nil
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            if !keepExisting {
+                info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            }
             guard let track else { return }
-            let safeWidthFraction = Self.artworkSafeWidthFraction()
 
-            // 先用静态 3:4 封面兜底，等动态封面的 3:4 合成视频真正写入磁盘后再替换。
-            // 二改 beta32：系统请求 videoAssetFileURLRequestHandler 时若临时开始合成，
-            // 高分辨率逐帧合成耗时会让系统超时并一直显示首帧预览；提前合成缓存后再挂动态封面。
+            // 二改 beta34：Apple Music 的 tallVideoArtwork 本身就是 3:4 手机竖版
+            // （MotionCoverStore 下载的原始 mp4），直接交给系统播放即可。
+            // 参考 kang12138250-byte/coda-dynamic-cover：只有非 3:4 才需要裁切；
+            // 之前逐帧重编码成 1440×1920 的文件系统不播放，导致锁屏只显示首帧。
+            guard SettingsManager.shared.motionCoverEnabled else { return }
+            if let cachedVideo = MotionCoverStore.shared.cached(for: track) {
+                applyAnimatedArtwork(track: track, videoURL: cachedVideo)
+                return
+            }
+            // 动态封面未缓存时先挂静态 3:4 封面，等下载完成再换成动态。
             if let pic = track.album.picUrl, !pic.isEmpty {
                 applyAnimatedArtwork(track: track, videoURL: nil)
             }
-            guard SettingsManager.shared.motionCoverEnabled else { return }
             let trackID = track.id
-            let cachedVideo = MotionCoverStore.shared.cached(for: track)
             motionTask = Task { @MainActor [weak self] in
                 guard let self else { return }
-                let sourceURL: URL?
-                if let cachedVideo {
-                    sourceURL = cachedVideo
-                } else {
-                    sourceURL = await MotionCoverStore.shared.video(for: track)
-                }
+                let sourceURL = await MotionCoverStore.shared.video(for: track)
                 guard let sourceURL else { return }
-                let composedURL = await AnimatedArtworkComposer.shared.video(
-                    for: sourceURL, safeWidthFraction: safeWidthFraction)
-                guard composedURL != nil else { return }
                 guard !Task.isCancelled, self.player?.currentTrack?.id == trackID else { return }
                 self.applyAnimatedArtwork(track: track, videoURL: sourceURL)
             }
@@ -336,9 +351,9 @@ final class NowPlayingManager {
 
         let artworkID: String
         if let videoURL {
-            artworkID = "lyra.motion.fullbleed3x4v6." + videoURL.deletingPathExtension().lastPathComponent
+            artworkID = "lyra.motion.original3x4v7." + videoURL.deletingPathExtension().lastPathComponent
         } else {
-            artworkID = "lyra.static.fullbleed3x4v6." + String(track.id)
+            artworkID = "lyra.static.fullbleed3x4v7." + String(track.id)
         }
 
         // 二改 beta11：恢复之前用户认可的满屏封面效果——封面铺满 3:4 画布，
@@ -355,7 +370,9 @@ final class NowPlayingManager {
             },
             videoAssetFileURLRequestHandler: { _ in
                 guard let videoURL else { return nil }
-                return await AnimatedArtworkComposer.shared.video(for: videoURL, safeWidthFraction: safeWidthFraction)
+                // 二改 beta34：直接返回 Apple Music 原始 3:4 动态封面的 mp4，
+                // 与 kang12138250-byte/coda-dynamic-cover 的做法一致，不重新编码。
+                return FileManager.default.fileExists(atPath: videoURL.path) ? videoURL : nil
             }
         )
         info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = artwork
