@@ -67,8 +67,15 @@ final class FilePicker: ObservableObject {
             request.completion(.failure(CocoaError(.fileReadUnknown)))
             return
         }
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes,
+        let picker: UIDocumentPickerViewController
+        if request.picksFolder {
+            // 文件夹必须走不带 asCopy 的目录初始化器：带 asCopy 的构造器
+            // 会把它当成普通“打开文件”选择器，右上角只有“打开”，没有选中文件夹的确认流程。
+            picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes)
+        } else {
+            picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes,
                                                     asCopy: request.asCopy)
+        }
         picker.allowsMultipleSelection = request.allowsMultipleSelection && !request.picksFolder
         RunLog.info(.storage, "打开文件选择器：类型=\(request.allowedContentTypes.map(\.identifier).joined(separator: ","))，文件夹=\(request.picksFolder)，多选=\(picker.allowsMultipleSelection)")
         let delegate = PickerDelegate { [weak self] urls in
