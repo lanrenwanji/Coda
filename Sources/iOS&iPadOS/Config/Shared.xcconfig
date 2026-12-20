@@ -9,7 +9,6 @@
 #include "../../../Config/AppIdentity.xcconfig"
 CODA_IOS_CONFIG_DIR = $(SRCROOT)/../Sources/iOS&iPadOS/Config
 PRODUCT_NAME = Lyra
-PRODUCT_MODULE_NAME = CodaIOS
 PRODUCT_BUNDLE_IDENTIFIER = $(CODA_BUNDLE_IDENTIFIER)
 // PRODUCT_DISPLAY_NAME is not a real build setting; the Home Screen
 // name comes from CFBundleDisplayName.
