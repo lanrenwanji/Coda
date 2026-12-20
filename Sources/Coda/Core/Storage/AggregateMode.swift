@@ -43,6 +43,11 @@ final class AggregateMode: ObservableObject {
             MainActor.assumeIsolated {
                 let shared = AggregateMode.shared
                 shared.order = Self.normalized(shared.defaults.stringArray(forKey: Self.orderKey) ?? shared.order.map(\.rawValue))
+                // 二改 beta45：插件晚于首页初始化注册时，自动补上默认游客平台，避免一直停在空状态页。
+                if shared.browsingProviders.isEmpty, shared.manager.accounts.isEmpty,
+                   !shared.account.hasAuthCookie, !shared.order.isEmpty {
+                    shared.enableDefaultGuestBrowsing()
+                }
             }
         }
     }
@@ -186,6 +191,7 @@ final class AggregateMode: ObservableObject {
         defaults.set(guestProviders.map(\.rawValue).sorted(), forKey: Self.guestKey)
         setEnabled(true, provider: provider)
         account.objectWillChange.send()
+        Task { await self.refresh(force: true) }
     }
 
     func setEnabled(_ enabled: Bool, provider: MusicProvider) {

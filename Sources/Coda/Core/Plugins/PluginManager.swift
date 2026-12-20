@@ -174,6 +174,7 @@ final class PluginManager: ObservableObject {
     private static let awaitingKey = "plugins.awaitingApproval"
     private static let trustsSyncedKey = "plugins.trustsSynced"
     private static let startingKey = "plugins.startingPlugin"
+    private static let startingBuildKey = "plugins.startingBuild"
 
     private struct Registry: Codable {
         var plugins: [InstalledPlugin] = []
@@ -197,12 +198,23 @@ final class PluginManager: ObservableObject {
             loadDevelopmentPlugins()
             #endif
             publishSourceNames()
-            let crashed = Set(UserDefaults.standard.stringArray(forKey: Self.startingKey) ?? [])
+            var crashed = Set(UserDefaults.standard.stringArray(forKey: Self.startingKey) ?? [])
             if !crashed.isEmpty {
+                // 二改 beta45：如果上次崩溃发生在旧构建（例如 beta43 的视频编码器闪退），
+                // 更新构建后不再永久暂停插件，直接重试启动，避免空状态页游客模式无平台可用。
+                let crashedBuild = UserDefaults.standard.string(forKey: Self.startingBuildKey)
+                let currentBuild = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? ""
+                if crashedBuild != nil, crashedBuild != currentBuild {
+                    RunLog.warning(.plugin, "检测到旧构建启动中断，重试音乐平台插件：\(crashed.sorted().joined(separator: "、"))")
+                    crashed.removeAll()
+                }
                 crashedPlugins = crashed
                 UserDefaults.standard.removeObject(forKey: Self.startingKey)
-                Self.log.error("plugins=\(crashed.sorted().joined(separator: ","), privacy: .public) were starting when the app quit; skipped")
-                RunLog.warning(.plugin, "上次启动插件时应用意外退出，已暂停：\(crashed.sorted().joined(separator: "、"))")
+                UserDefaults.standard.removeObject(forKey: Self.startingBuildKey)
+                if !crashed.isEmpty {
+                    Self.log.error("plugins=\(crashed.sorted().joined(separator: ","), privacy: .public) were starting when the app quit; skipped")
+                    RunLog.warning(.plugin, "上次启动插件时应用意外退出，已暂停：\(crashed.sorted().joined(separator: "、"))")
+                }
             }
             let starts = plugins.filter { $0.isApproved && !crashed.contains($0.id) && isInUse($0) }.compactMap { start($0.id) }
             for start in starts { await start.value }
@@ -355,8 +367,27 @@ final class PluginManager: ObservableObject {
 
     private static func markStarting(_ id: String, _ starting: Bool) {
         var ids = Set(UserDefaults.standard.stringArray(forKey: startingKey) ?? [])
-        if starting { ids.insert(id) } else { ids.remove(id) }
+        if starting {
+            ids.insert(id)
+            let build = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? ""
+            UserDefaults.standard.set(build, forKey: startingBuildKey)
+        } else {
+            ids.remove(id)
+        }
         UserDefaults.standard.set(ids.sorted(), forKey: startingKey)
+    }
+
+    /// 二改 beta45：用户点「游客模式浏览」但平台列表为空时，重新拉起被崩溃保护暂停的插件。
+    func retrySkippedPlugins() async {
+        await bootstrap()
+        let retryIDs = crashedPlugins
+        crashedPlugins.removeAll()
+        var tasks: [Task<Void, Never>] = []
+        for plugin in plugins where plugin.isApproved && isInUse(plugin) && runtimes[plugin.id] == nil {
+            if !retryIDs.isEmpty, !retryIDs.contains(plugin.id) { continue }
+            if let task = start(plugin.id) { tasks.append(task) }
+        }
+        for task in tasks { await task.value }
     }
 
     func stop(_ id: String) {

@@ -79,7 +79,12 @@ struct AggregateHomeView: View {
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 4)
             Button("游客模式浏览") {
-                AggregateMode.shared.enableDefaultGuestBrowsing()
+                Task {
+                    if PlatformRegistry.providers.isEmpty {
+                        await PluginManager.shared.retrySkippedPlugins()
+                    }
+                    AggregateMode.shared.enableDefaultGuestBrowsing()
+                }
             }
             .buttonStyle(.bordered)
         }
