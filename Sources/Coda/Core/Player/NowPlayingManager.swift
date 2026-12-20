@@ -500,7 +500,7 @@ final class NowPlayingManager {
                                             tag: String,
                                             videoURL: URL?,
                                             previewImage: UIImage) -> MPMediaItemAnimatedArtwork {
-        let prefix = key == MPNowPlayingInfoProperty1x1AnimatedArtwork ? "lockscreen1x1v13." : "lockscreen3x4v13."
+        let prefix = key == MPNowPlayingInfoProperty1x1AnimatedArtwork ? "lockscreen1x1v14." : "lockscreen3x4v14."
         let artworkID: String
         if let videoURL {
             artworkID = "lyra.motion." + prefix + tag + "." + videoURL.deletingPathExtension().lastPathComponent

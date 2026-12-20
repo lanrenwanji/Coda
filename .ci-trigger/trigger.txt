@@ -1,1 +1,1 @@
-2026-12-20 beta41 lockscreen-async-artwork-and-applemusic-fallback
+2026-12-20 beta42 mp4-extension-normalize

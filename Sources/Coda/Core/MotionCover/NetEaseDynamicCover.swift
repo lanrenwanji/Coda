@@ -16,8 +16,8 @@ enum PlatformDynamicCover {
 
     static func nativeKey(for track: Track) -> String? {
         guard track.id > 0 else { return nil }
-        // 二改 beta40：缓存键升级 v4，强制走与 coda-dynamic-cover 一致的 3:4 处理流程。
-        return "native|v4|\(track.provider.rawValue)|\(track.id)"
+        // 二改 beta42：缓存键升级 v5，强制重新下载并用 .mp4 临时文件走 3:4 规整。
+        return "native|v5|\(track.provider.rawValue)|\(track.id)"
     }
 
     static func candidateScore(track: Track, candidateName: String, candidateArtist: String) -> Int {
@@ -619,8 +619,16 @@ enum MotionCoverVideoNormalizer {
     #if os(iOS)
     static func ensureThreeByFour(source: URL, destination: URL) async -> URL? {
         let asset = AVURLAsset(url: source)
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first else {
-            RunLog.warning(.playback, "动态封面规整失败：没有视频轨")
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: source.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let videoTracks: [AVAssetTrack]
+        do {
+            videoTracks = try await asset.loadTracks(withMediaType: .video)
+        } catch {
+            RunLog.warning(.playback, "动态封面规整失败：读取视频轨出错（\(source.lastPathComponent) \(fileSize) 字节）：\(RunLog.describe(error))")
+            return nil
+        }
+        guard let track = videoTracks.first else {
+            RunLog.warning(.playback, "动态封面规整失败：没有视频轨（\(source.lastPathComponent) \(fileSize) 字节）")
             return nil
         }
         guard let duration = try? await asset.load(.duration), duration.isValid, duration.seconds > 0.05 else {
@@ -666,14 +674,9 @@ enum MotionCoverVideoNormalizer {
         let composition = AVMutableComposition()
         guard let compTrack = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else { return nil }
         do {
+            // 二改 beta42：与参考 coda-dynamic-cover 保持一致，只保留视频轨；
+            // 锁屏动态封面不需要音频，带上音频反而可能让部分 HLS/fMP4 导出失败。
             try compTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: track, at: .zero)
-            #if os(iOS)
-            if let audio = try? await asset.loadTracks(withMediaType: .audio).first {
-                if let audioComp = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-                    try? audioComp.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: audio, at: .zero)
-                }
-            }
-            #endif
         } catch {
             RunLog.warning(.playback, "动态封面规整失败：插入视频轨失败 \(RunLog.describe(error))")
             return nil

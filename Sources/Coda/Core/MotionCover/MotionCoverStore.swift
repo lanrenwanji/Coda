@@ -47,11 +47,11 @@ final class MotionCoverStore {
         guard let artist = track.artists.first.map({ RecordingArtistName.key($0.name) }), !artist.isEmpty else { return nil }
         // 二改 beta41：缓存键升级 v6；没有专辑名时也不能直接放弃，改用歌名+曲目 ID 做单曲匹配。
         if !album.isEmpty {
-            return "v6|\(track.provider.rawValue)|\(artist)|\(album)"
+            return "v7|\(track.provider.rawValue)|\(artist)|\(album)"
         }
         let title = RecordingMatcher.normalized(track.name)
         guard !title.isEmpty else { return nil }
-        return "v6song|\(track.provider.rawValue)|\(artist)|\(title)|\(track.id)"
+        return "v7song|\(track.provider.rawValue)|\(artist)|\(title)|\(track.id)"
     }
 
     /// A song that was not found says nothing about the rest of its album.
@@ -127,10 +127,11 @@ final class MotionCoverStore {
         }
         let videoURL = resolved.url
         // 二改 beta40：文件名加 ls4- 前缀，绕开旧版缓存里的历史视频。
-        let fileName = "ls4-" + resolved.fileName
+        let fileName = "ls5-" + resolved.fileName
         let destination = directory.appendingPathComponent(fileName)
         if !FileManager.default.fileExists(atPath: destination.path) {
-            let raw = directory.appendingPathComponent(fileName + ".raw")
+            // 二改 beta42：AVURLAsset 靠文件扩展名识别容器，临时文件必须保留 .mp4，否则会报“没有视频轨”。
+            let raw = directory.appendingPathComponent(fileName + ".download.mp4")
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try? FileManager.default.removeItem(at: raw)
@@ -175,10 +176,11 @@ final class MotionCoverStore {
         switch try await fetcher.find(track) {
         case .video(let albumID, let playlist):
             // 二改 beta40：Apple Music 兜底视频同样使用新缓存文件名。
-            let name = "ls4-\(albumID).mp4"
+            let name = "ls5-\(albumID).mp4"
             let url = directory.appendingPathComponent(name)
             if !FileManager.default.fileExists(atPath: url.path) {
-                let raw = directory.appendingPathComponent(name + ".raw")
+                // 二改 beta42：与参考 coda-dynamic-cover 的 _raw.mp4 一致，保留 .mp4 扩展名。
+                let raw = directory.appendingPathComponent(name + ".download.mp4")
                 try? FileManager.default.removeItem(at: raw)
                 do {
                     try await fetcher.download(playlist, to: raw)
