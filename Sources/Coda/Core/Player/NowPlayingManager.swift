@@ -322,7 +322,7 @@ final class NowPlayingManager {
         let rawPic = track.album.picUrl ?? ""
         let candidateURLs = Self.artworkCandidateURLs(raw: rawPic)
 
-        // 1. 先加载并立即发布静态方图封面（同时供实时活动取用），不再等待动态封面匹配或转码。
+        // 1. 先加载静态方图封面，不等待动态封面匹配或转码。
         var squareImage: UIImage?
         for url in candidateURLs {
             if let image = await ImageCache.shared.image(for: url) {
@@ -335,99 +335,110 @@ final class NowPlayingManager {
         if let squareImage {
             latestArtworkImage = squareImage
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: squareImage.size) { _ in squareImage }
-            publishNowPlayingInfo()
+        }
+
+        // 二改 beta49：iOS 26 只有在「方图 + 3:4 全屏键」同一次写入里发布，
+        // 才会进入全屏封面形态；先发方图、稍后再补 3:4 键会一直停在圆角方图卡片。
+        // 因此这里立刻用静态封面裁出 3:4 预览，并附带一个按需生成极短静态 3:4
+        // 视频的动画封面对象，与方图原子发布：锁屏先全屏显示静态封面。
+        #if os(iOS) && compiler(>=6.2)
+        var staticPreview: UIImage?
+        var staticFullscreenPublished = false
+        if #available(iOS 26.0, *), let squareImage, SettingsManager.shared.motionCoverEnabled {
+            let key = MPNowPlayingInfoProperty3x4AnimatedArtwork
+            let supported = Set(MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys)
+            RunLog.info(.playback, "锁屏支持动态封面键：\(supported.sorted().joined(separator: ","))")
+            if !supported.contains(key) {
+                RunLog.warning(.playback, "系统未列出 3:4 锁屏动态封面键，仍按 3:4 提交")
+            }
+            let target = CGSize(width: 1440, height: 1920)
+            if let preview = ThreeFourArtwork.compose(image: squareImage, targetSize: target, safeWidthFraction: 1.0) {
+                staticPreview = preview
+                let imageForVideo = squareImage
+                let artwork = Self.makeAnimatedArtwork(
+                    trackID: trackID,
+                    videoURL: nil,
+                    previewImage: preview,
+                    videoProvider: {
+                        await LockScreenMotionVideoStore.shared.staticVideo(
+                            coverImage: imageForVideo,
+                            trackID: trackID
+                        )
+                    }
+                )
+                activeAnimatedArtwork = artwork
+                activeAnimatedArtworkKey = key
+                activeAnimatedArtworkTrackID = trackID
+                info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+                info[key] = artwork
+                staticFullscreenPublished = true
+            }
+        }
+        #endif
+
+        // 2. 首次发布：方图与静态 3:4 全屏封面一起原子写入，锁屏立即全屏、不空白。
+        let playing = player?.isPlaying ?? true
+        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
+        publishNowPlayingInfo()
+        MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
+        if squareImage != nil {
+            #if os(iOS) && compiler(>=6.2)
+            RunLog.info(.playback, staticFullscreenPublished ? "已发布锁屏静态全屏封面：\(track.name)" : "已发布锁屏静态封面：\(track.name)")
+            #else
             RunLog.info(.playback, "已发布锁屏静态封面：\(track.name)")
+            #endif
         }
 
         guard SettingsManager.shared.motionCoverEnabled else { return }
 
-        // 2. 静态封面已经在锁屏显示，下面再在后台慢慢找动态封面。
+        // 3. 静态全屏封面已经显示，后台再慢慢匹配并重编码真实动态封面。
         var videoURL = await MotionCoverStore.shared.video(for: track)
         guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
         if let candidate = videoURL, !FileManager.default.fileExists(atPath: candidate.path) {
             videoURL = nil
         }
+        // 没有动态源时保持静态 3:4 全屏封面，不再等待或生成保底推近动效。
+        guard let videoURL else { return }
 
-        // 3. 锁屏只提交 3:4 全屏键：动态源统一重编码为 1440×1920、H.264、无音频轨、BT.709；
-        // 没有动态源时用静态封面生成缓慢推近的保底动效，让系统进入全屏封面形态。
-        var animatedEntry: Any?
-        var animatedPreview: UIImage?
-        var previewDescription = ""
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            let supported = Set(MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys)
-            RunLog.info(.playback, "锁屏支持动态封面键：\(supported.sorted().joined(separator: ","))")
-            let key = MPNowPlayingInfoProperty3x4AnimatedArtwork
-            if !supported.contains(key) {
-                RunLog.warning(.playback, "系统未列出 3:4 锁屏动态封面键，仍按 3:4 提交")
-            }
+            let dynamicURL = await LockScreenMotionVideoStore.shared.video(
+                sourceVideo: videoURL,
+                coverImage: squareImage,
+                trackID: trackID
+            )
+            guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
+            guard let dynamicURL else { return }
             let target = CGSize(width: 1440, height: 1920)
-            let sourceVideoURL = videoURL
-            var lockVideoURL: URL?
-            if let sourceVideoURL {
-                lockVideoURL = await LockScreenMotionVideoStore.shared.video(
-                    sourceVideo: sourceVideoURL,
-                    coverImage: squareImage,
-                    trackID: trackID
-                )
-                if lockVideoURL != nil { previewDescription = "动态 1440x1920" }
+            var preview = staticPreview
+            if preview == nil, let squareImage {
+                preview = ThreeFourArtwork.compose(image: squareImage, targetSize: target, safeWidthFraction: 1.0)
+            }
+            if preview == nil {
+                preview = await Self.previewFrame(of: dynamicURL, targetSize: target)
             }
             guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
-            if lockVideoURL == nil, let squareImage {
-                lockVideoURL = await LockScreenMotionVideoStore.shared.video(
-                    sourceVideo: nil,
-                    coverImage: squareImage,
-                    trackID: trackID
-                )
-                if lockVideoURL != nil { previewDescription = "保底动效 1440x1920" }
+            guard let preview else { return }
+            let key = MPNowPlayingInfoProperty3x4AnimatedArtwork
+            let artwork = Self.makeAnimatedArtwork(
+                trackID: trackID,
+                videoURL: dynamicURL,
+                previewImage: preview,
+                videoProvider: { dynamicURL }
+            )
+            activeAnimatedArtwork = artwork
+            activeAnimatedArtworkKey = key
+            activeAnimatedArtworkTrackID = trackID
+            info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+            info[key] = artwork
+            if let squareImage {
+                info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: squareImage.size) { _ in squareImage }
             }
-            guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
-
-            var previewImage: UIImage?
-            if let lockVideoURL {
-                previewImage = await Self.previewFrame(of: lockVideoURL, targetSize: target)
-            }
-            if previewImage == nil, let squareImage {
-                previewImage = ThreeFourArtwork.compose(image: squareImage, targetSize: target, safeWidthFraction: 1.0)
-                if previewDescription.isEmpty { previewDescription = "静态 1440x1920" }
-            }
-            if previewImage == nil, let firstURL = candidateURLs.first,
-               let image = await ImageCache.shared.image(for: firstURL) {
-                latestArtworkImage = image
-                previewImage = ThreeFourArtwork.compose(image: image, targetSize: target, safeWidthFraction: 1.0)
-                if previewDescription.isEmpty { previewDescription = "静态 1440x1920" }
-            }
-            guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
-            if let previewImage {
-                animatedPreview = previewImage
-                let artwork = Self.makeAnimatedArtwork(
-                    track: track,
-                    videoURL: lockVideoURL,
-                    previewImage: previewImage
-                )
-                activeAnimatedArtwork = artwork
-                activeAnimatedArtworkKey = key
-                activeAnimatedArtworkTrackID = trackID
-                animatedEntry = artwork
-                info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
-                info[key] = artwork
-            }
+            publishNowPlayingInfo()
+            MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
+            RunLog.info(.playback, "已发布锁屏动态封面（1440x1920）：\(track.name)")
         }
         #endif
-
-        // 4. 再发布一次：正确保留静态方图，同时带上准备好的 3:4 全屏封面。
-        if let squareImage {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: squareImage.size) { _ in squareImage }
-        } else if let animatedPreview {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: animatedPreview.size) { _ in animatedPreview }
-        }
-        let playing = player?.isPlaying ?? true
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
-        publishNowPlayingInfo()
-        MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
-        if animatedEntry != nil {
-            RunLog.info(.playback, "已发布锁屏全屏封面（\(previewDescription)）：\(track.name)")
-        }
     }
 
     /// 二改 beta47：静态封面候选 URL。网易云/QQ/酷狗走缩放地址；其他 CDN（如 Apple Music
@@ -491,9 +502,12 @@ final class NowPlayingManager {
     }
 
     @available(iOS 26.0, *)
-    nonisolated private static func makeAnimatedArtwork(track: Track,
-                                            videoURL: URL?,
-                                            previewImage: UIImage) -> MPMediaItemAnimatedArtwork {
+    nonisolated private static func makeAnimatedArtwork(
+        trackID: Int,
+        videoURL: URL?,
+        previewImage: UIImage,
+        videoProvider: @escaping () async -> URL?
+    ) -> MPMediaItemAnimatedArtwork {
         // 二改 beta43：artworkID 与公开版 Coda 一样用 64 位 SHA256 十六进制，
         // 内容变化时系统会重新读取素材，不会命中旧的坏缓存。
         let file = videoURL?.lastPathComponent ?? "static"
@@ -503,16 +517,13 @@ final class NowPlayingManager {
             size = values.fileSize ?? 0
             stamp = values.contentModificationDate?.timeIntervalSince1970 ?? 0
         }
-        let identity = "lyra.lockscreen.v15|3x4|\(track.id)|\(file)|\(size)|\(stamp)"
+        let identity = "lyra.lockscreen.v16|3x4|\(trackID)|\(file)|\(size)|\(stamp)"
         let artworkID = SHA256.hash(data: Data(identity.utf8))
             .map { String(format: "%02x", $0) }
             .joined()
-        let fileURL = videoURL
         let preview = previewImage
-        // 二改 beta43：参考版 Coda 1.8-beta1 二进制确认使用的是 completion-block 初始化器，
-        // 系统回调时立即同步返回预览图与已经重编码好的 1440×1920 文件。
-        // 二改 beta47：改回公开版 Coda 主分支使用的 async 闭包初始化器，
-        // 系统直接 async 取预览图和视频文件，不再使用 beta43 的 completion-block 重载。
+        // 二改 beta49：videoProvider 既可以是已经编码好的动态封面文件，
+        // 也可以是锁屏首次发布时按需生成的极短静态 3:4 视频。
         return MPMediaItemAnimatedArtwork(
             artworkID: artworkID,
             previewImageRequestHandler: { _ in
@@ -520,8 +531,9 @@ final class NowPlayingManager {
                 return preview
             },
             videoAssetFileURLRequestHandler: { _ in
-                guard let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else {
-                    RunLog.warning(.playback, "锁屏请求动态封面视频但文件不存在：\(artworkID.prefix(12))")
+                guard let fileURL = await videoProvider(),
+                      FileManager.default.fileExists(atPath: fileURL.path) else {
+                    RunLog.warning(.playback, "锁屏请求动态封面视频失败：\(artworkID.prefix(12))")
                     return nil
                 }
                 RunLog.info(.playback, "锁屏请求动态封面视频：\(fileURL.lastPathComponent)")

@@ -20,6 +20,99 @@ actor LockScreenMotionVideoStore {
 
     private let targetSize = CGSize(width: 1_440, height: 1_920)
     private var inflight: [String: Task<URL?, Never>] = [:]
+    private var staticInflight: [String: Task<URL?, Never>] = [:]
+
+    /// 二改 beta49：锁屏静态全屏封面用的极短 3:4 视频（2 帧、2fps）。
+    /// 不等待动态封面匹配，直接由静态封面快速合成，用来立即占住 iOS 26 的 3:4
+    /// 全屏动态封面槽位；后续有真实动态封面再替换。
+    func staticVideo(coverImage: UIImage, trackID: Int) async -> URL? {
+        let directory = CodaPaths.motionCovers.appendingPathComponent("lockscreen-v3", isDirectory: true)
+        let identity = SHA256.hash(data: Data("lyra.lockscreen.v4|static3x4|track=\(trackID)".utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let destination = directory.appendingPathComponent("lockscreen-static-\(identity).mp4")
+        if FileManager.default.fileExists(atPath: destination.path),
+           await Self.isValidVideo(destination) {
+            return destination
+        }
+        if let existing = staticInflight[destination.path] {
+            return await existing.value
+        }
+        let target = targetSize
+        let task = Task.detached(priority: .userInitiated) { () -> URL? in
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                return nil
+            }
+            return await Self.encodeStaticStill(
+                image: coverImage,
+                destination: destination,
+                target: target
+            )
+        }
+        staticInflight[destination.path] = task
+        let result = await task.value
+        staticInflight[destination.path] = nil
+        return result
+    }
+
+    private nonisolated static func encodeStaticStill(
+        image: UIImage,
+        destination: URL,
+        target: CGSize
+    ) async -> URL? {
+        guard let composed = ThreeFourArtwork.compose(
+            image: image,
+            targetSize: target,
+            safeWidthFraction: 1.0
+        ), let cgImage = composed.cgImage else { return nil }
+        let fps: Int32 = 2
+        guard let (writer, input) = makeWriter(destination: destination, target: target, fps: fps) else { return nil }
+        let temporary = writer.outputURL
+        defer {
+            if writer.status != .completed {
+                writer.cancelWriting()
+                try? FileManager.default.removeItem(at: temporary)
+            }
+        }
+        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
+        do {
+            try writer.start()
+        } catch {
+            return nil
+        }
+        writer.startSession(atSourceTime: .zero)
+        let context = CIContext(options: [.cacheIntermediates: false])
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bounds = CGRect(origin: .zero, size: target)
+        let frameImage = CIImage(cgImage: cgImage).cropped(to: bounds)
+        for frame in 0..<2 {
+            guard let pixelBuffer = makePixelBuffer(target: target) else { break }
+            context.render(frameImage, to: pixelBuffer, bounds: bounds, colorSpace: colorSpace)
+            do {
+                try await receiver.append(
+                    CVReadOnlyPixelBuffer(unsafeBuffer: pixelBuffer),
+                    with: CMTime(value: CMTimeValue(frame), timescale: fps)
+                )
+            } catch {
+                break
+            }
+        }
+        receiver.finish()
+        await writer.finishWriting()
+        guard writer.status == .completed, await isValidVideo(temporary) else {
+            try? FileManager.default.removeItem(at: temporary)
+            return nil
+        }
+        do {
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: temporary, to: destination)
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+            return nil
+        }
+    }
 
     func video(sourceVideo: URL?, coverImage: UIImage?, trackID: Int) async -> URL? {
         let directory = CodaPaths.motionCovers.appendingPathComponent("lockscreen-v3", isDirectory: true)

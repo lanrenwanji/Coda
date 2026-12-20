@@ -1,1 +1,1 @@
-2026-12-20 beta48 fuzzy-search-toggle
+2026-12-20 beta49 atomic-lockscreen-fullscreen-dynamic-swap
