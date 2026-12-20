@@ -315,7 +315,7 @@ private struct GeneralSettingsPage: View {
             }
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
-                    toggle("动态封面", detail: "网易云歌曲优先使用网易云动态封面，其余在 Apple Music 网页匹配动态封面，在播放页大封面和锁屏全屏封面中显示", isOn: $settings.motionCoverEnabled)
+                    toggle("动态封面", detail: "网易云、QQ 音乐、酷狗音乐使用各自平台的动态封面，汽水与波点在 Apple Music 网页匹配；在播放页大封面和锁屏全屏封面中显示", isOn: $settings.motionCoverEnabled)
                     if settings.motionCoverEnabled {
                         toggle("低数据模式下下载动态封面", detail: "开启后即使系统开启低数据模式，也会下载每张约 10 MB 的动态封面", isOn: $settings.motionCoverLowDataEnabled)
                     }

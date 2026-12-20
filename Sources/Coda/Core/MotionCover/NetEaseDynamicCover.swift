@@ -1,75 +1,299 @@
-import CommonCrypto
 import CryptoKit
 import Foundation
 import AVFoundation
 
-/// 二改 beta36：抓取网易云音乐歌曲的动态封面视频。
-/// NetEase 的动态封面接口走 eapi，需要登录后的 MUSIC_U。
-enum NetEaseDynamicCover {
-    private static let host = "https://interface.music.163.com/eapi"
-    private static let eapiKey = "e82ckenh8dichen8"
-    private static let userAgent = "NeteaseMusic/9.0.0 (iPhone; iOS 18.0; Scale/3.00)"
-
-    static func videoURL(for track: Track, musicU: String, session: URLSession) async -> URL? {
-        let token = musicU.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else { return nil }
-        do {
-            var songID: String?
-            if track.provider == .netease, track.id > 0 {
-                songID = String(track.id)
-            } else {
-                songID = try await searchSongID(for: track, musicU: token, session: session)
-            }
-            guard let songID else { return nil }
-            let json = try await request(
-                path: "/songplay/dynamic-cover",
-                payload: ["songId": songID],
-                musicU: token,
-                session: session
-            )
-            guard let data = json["data"] as? [String: Any] else { return nil }
-            for key in ["videoPlayUrl", "videoUrl", "url", "coverUrl"] {
-                guard let raw = data[key] as? String, !raw.isEmpty else { continue }
-                if key == "coverUrl", !raw.lowercased().contains(".mp4") { continue }
-                let value = raw.hasPrefix("//") ? "https:" + raw : raw
-                if let url = URL(string: value), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                    return url
-                }
-            }
-            return nil
-        } catch {
-            RunLog.info(.playback, "网易云动态封面查询失败：\(RunLog.describe(error))")
+/// 二改 beta37：各平台优先查询本平台自己的动态封面。
+/// - 网易云：游客身份 `MUSIC_A` + 公开 `/api/songplay/dynamic-cover`
+/// - QQ 音乐：专辑详情 `dynamicCoverVid` + `music.stream.MvUrlProxy.GetMvUrls`
+/// - 酷狗音乐：`/v2/album/audio` 动态封面接口（标准版签名）
+enum PlatformDynamicCover {
+    static func nativeKey(for track: Track) -> String? {
+        switch track.provider {
+        case .netease:
+            return track.id > 0 ? "native|v1|netease|\(track.id)" : nil
+        case .qq:
+            guard let albumMID = QQDynamicCover.albumMID(for: track) else { return nil }
+            return "native|v1|qq|\(albumMID)"
+        case .kugou:
+            guard let albumAudioID = KugouDynamicCover.albumAudioID(for: track) else { return nil }
+            return "native|v1|kugou|\(albumAudioID)"
+        default:
             return nil
         }
     }
 
-    private static func searchSongID(for track: Track, musicU: String, session: URLSession) async throws -> String? {
-        let artist = track.artists.first?.name ?? track.artistNames
-        let keyword = "\(track.name) \(artist)".trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return nil }
-        let json = try await request(
-            path: "/cloudsearch/pc",
-            payload: ["s": keyword, "type": 1, "limit": 5, "offset": 0],
-            musicU: musicU,
-            session: session
-        )
-        let songs = (json["result"] as? [String: Any])?["songs"] as? [[String: Any]]
-        guard let first = songs?.first, let value = first["id"] else { return nil }
-        if let number = value as? NSNumber { return String(number.int64Value) }
-        if let text = value as? String { return text }
+    static func nativeFileName(for track: Track) -> String? {
+        switch track.provider {
+        case .netease:
+            return track.id > 0 ? "netease-\(track.id).mp4" : nil
+        case .qq:
+            guard let albumMID = QQDynamicCover.albumMID(for: track) else { return nil }
+            return "qq-\(albumMID).mp4"
+        case .kugou:
+            guard let albumAudioID = KugouDynamicCover.albumAudioID(for: track) else { return nil }
+            return "kugou-\(albumAudioID).mp4"
+        default:
+            return nil
+        }
+    }
+
+    /// 返回本平台动态封面地址；nil 表示本平台明确没有该歌曲/专辑的动态封面，抛错表示临时失败可稍后重试。
+    static func nativeVideoURL(for track: Track, session: URLSession) async throws -> URL? {
+        switch track.provider {
+        case .netease:
+            return try await NetEaseDynamicCover.videoURL(for: track, session: session)
+        case .qq:
+            return try await QQDynamicCover.videoURL(for: track, session: session)
+        case .kugou:
+            return try await KugouDynamicCover.videoURL(for: track, session: session)
+        default:
+            return nil
+        }
+    }
+}
+
+// MARK: - 网易云音乐
+
+/// 二改 beta37：网易云动态封面不再依赖登录 Cookie。
+/// 先用匿名游客接口拿 `MUSIC_A`，再请求 `/api/songplay/dynamic-cover?songId=...`。
+enum NetEaseDynamicCover {
+    private static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+
+    static func videoURL(for track: Track, session: URLSession) async throws -> URL? {
+        guard track.provider == .netease, track.id > 0 else { return nil }
+        let songID = String(track.id)
+        var retried = false
+        while true {
+            let token = await NetEaseGuestSession.shared.musicA(session: session)
+            guard let token else { throw URLError(.userAuthenticationRequired) }
+            let urlString = "https://music.163.com/api/songplay/dynamic-cover?songId=\(songID)"
+            guard let url = URL(string: urlString) else { throw URLError(.badURL) }
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 12
+            request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+            request.setValue("os=pc; MUSIC_A=\(token)", forHTTPHeaderField: "Cookie")
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw URLError(.cannotParseResponse)
+            }
+            let code = (json["code"] as? NSNumber)?.intValue ?? -1
+            if code == 301 {
+                await NetEaseGuestSession.shared.invalidate(token)
+                if !retried {
+                    retried = true
+                    continue
+                }
+                throw URLError(.userAuthenticationRequired)
+            }
+            guard code == 200 else { return nil }
+            guard let dataObject = json["data"] as? [String: Any] else { return nil }
+            for key in ["videoPlayUrl", "videoUrl", "url", "coverUrl"] {
+                guard let raw = dataObject[key] as? String, !raw.isEmpty else { continue }
+                if key == "coverUrl", !raw.lowercased().contains(".mp4") { continue }
+                guard let video = normalizedURL(raw) else { continue }
+                return video
+            }
+            return nil
+        }
+    }
+
+    private static func normalizedURL(_ raw: String) -> URL? {
+        let value = raw.hasPrefix("//") ? "https:" + raw : raw
+        guard let url = URL(string: value) else { return nil }
+        guard let host = url.host?.lowercased(), host.hasSuffix("music.126.net") else { return nil }
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.scheme = "https"
+        return components?.url
+    }
+}
+
+actor NetEaseGuestSession {
+    static let shared = NetEaseGuestSession()
+
+    private let defaults: UserDefaults
+    private var cachedToken: String?
+    private var inFlight: Task<String?, Never>?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let token = defaults.string(forKey: "lyra.neteaseGuest.musicA"),
+           defaults.double(forKey: "lyra.neteaseGuest.expiresAt") > Date().timeIntervalSince1970 {
+            cachedToken = token
+        }
+    }
+
+    func musicA(session: URLSession) async -> String? {
+        if let cachedToken, !cachedToken.isEmpty { return cachedToken }
+        if let inFlight { return await inFlight.value }
+        let task = Task<String?, Never> {
+            await self.registerGuest(session: session)
+        }
+        inFlight = task
+        let token = await task.value
+        inFlight = nil
+        if let token, !token.isEmpty {
+            cachedToken = token
+            defaults.set(token, forKey: "lyra.neteaseGuest.musicA")
+            defaults.set(Date().timeIntervalSince1970 + 150 * 86_400, forKey: "lyra.neteaseGuest.expiresAt")
+        }
+        return token
+    }
+
+    func invalidate(_ token: String) {
+        if cachedToken == token {
+            cachedToken = nil
+            defaults.removeObject(forKey: "lyra.neteaseGuest.musicA")
+            defaults.removeObject(forKey: "lyra.neteaseGuest.expiresAt")
+        }
+    }
+
+    private func registerGuest(session: URLSession) async -> String? {
+        for attempt in 0..<6 {
+            if attempt > 0 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+            }
+            if let token = await registerOnce(session: session) {
+                return token
+            }
+        }
         return nil
     }
 
-    private static func request(path: String, payload: [String: Any], musicU: String, session: URLSession) async throws -> [String: Any] {
-        guard let url = URL(string: host + path) else { throw URLError(.badURL) }
-        let params = try eapiParams(path: "/api" + path, payload: payload)
+    private func registerOnce(session: URLSession) async -> String? {
+        let deviceID = (0..<26).map { _ in "0123456789ABCDEF".randomElement()! }.reduce(into: "") { $0.append($1) }
+        let username = Self.guestUsername(deviceID: deviceID)
+        guard let encoded = username.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let url = URL(string: "https://music.163.com/api/register/anonimous?username=\(encoded)") else {
+            return nil
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 12
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        request.setValue("os=pc", forHTTPHeaderField: "Cookie")
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (json["code"] as? NSNumber)?.intValue == 200 else { return nil }
+            guard let header = http.allHeaderFields.first(where: {
+                ($0.key as? String)?.caseInsensitiveCompare("Set-Cookie") == .orderedSame
+            })?.value as? String else { return nil }
+            for part in header.components(separatedBy: CharacterSet(charactersIn: ";,")) {
+                let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasPrefix("MUSIC_A=") {
+                    let value = String(trimmed.dropFirst("MUSIC_A=".count))
+                    return value.isEmpty ? nil : value
+                }
+            }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    private static func guestUsername(deviceID: String) -> String {
+        let key = Array("3go8&$8*3*3h0k(2)2".utf8)
+        let bytes = Array(deviceID.utf8)
+        let mixed = bytes.enumerated().map { $0.element ^ key[$0.offset % key.count] }
+        let digest = Data(Insecure.MD5.hash(data: Data(mixed))).base64EncodedString()
+        return Data("\(deviceID) \(digest)".utf8).base64EncodedString()
+    }
+}
+
+// MARK: - QQ 音乐
+
+enum QQDynamicCover {
+    private static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+
+    static func albumMID(for track: Track) -> String? {
+        guard track.provider == .qq else { return nil }
+        if let value = track.platformSong?.qq?.albumMID, !value.isEmpty { return value }
+        guard let data = track.platformSong?.reference.pluginData else { return nil }
+        for key in ["qqAlbumMID", "albumMid", "albumMID"] {
+            if let value = data[key]?.string, !value.isEmpty { return value }
+        }
+        if let album = data["_album"]?.object, let value = album["id"]?.string, !value.isEmpty {
+            return value
+        }
+        return nil
+    }
+
+    static func videoURL(for track: Track, session: URLSession) async throws -> URL? {
+        guard let albumMID = albumMID(for: track) else { return nil }
+        let detail = try await post([
+            "comm": ["ct": 24, "cv": 0],
+            "req": [
+                "module": "music.musichallAlbum.AlbumInfoServer",
+                "method": "GetAlbumDetail",
+                "param": ["albumMid": albumMID],
+            ],
+        ], session: session)
+        let detailReq = detail["req"] as? [String: Any]
+        let detailCode = (detailReq?["code"] as? NSNumber)?.intValue ?? -1
+        guard detailCode == 0 else { throw URLError(.badServerResponse) }
+        guard let basic = (detailReq?["data"] as? [String: Any])?["basicInfo"] as? [String: Any],
+              let vid = basic["dynamicCoverVid"] as? String, !vid.isEmpty else { return nil }
+
+        let media = try await post([
+            "comm": ["ct": 24, "cv": 0],
+            "req": [
+                "module": "music.stream.MvUrlProxy",
+                "method": "GetMvUrls",
+                "param": ["vids": [vid]],
+            ],
+        ], session: session)
+        let mediaReq = media["req"] as? [String: Any]
+        let mediaCode = (mediaReq?["code"] as? NSNumber)?.intValue ?? -1
+        guard mediaCode == 0 else { throw URLError(.badServerResponse) }
+        guard let data = mediaReq?["data"] as? [String: Any],
+              let entry = data[vid] as? [String: Any],
+              let files = entry["mp4"] as? [[String: Any]] else { return nil }
+        // 优先 1080P（40），其次 720P（30）、480P（20）、360P（10）；没有就取最高档。
+        let preferred: [Int] = [40, 30, 20, 10, 60]
+        var chosen: [String: Any]?
+        for wanted in preferred {
+            if let item = files.first(where: { (($0["filetype"] as? NSNumber)?.intValue ?? -1) == wanted }) {
+                chosen = item
+                break
+            }
+        }
+        chosen = chosen ?? files.max { a, b in
+            ((a["filetype"] as? NSNumber)?.intValue ?? 0) < ((b["filetype"] as? NSNumber)?.intValue ?? 0)
+        }
+        guard let chosen, let urls = chosen["freeflow_url"] as? [Any] else { return nil }
+        for value in urls {
+            guard let raw = value as? String, !raw.isEmpty, let url = upgradedURL(raw) else { continue }
+            return url
+        }
+        return nil
+    }
+
+    private static func upgradedURL(_ raw: String) -> URL? {
+        let value = raw.hasPrefix("//") ? "https:" + raw : raw
+        guard let url = URL(string: value), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if components?.scheme?.lowercased() == "http" { components?.scheme = "https" }
+        return components?.url
+    }
+
+    private static func post(_ body: [String: Any], session: URLSession) async throws -> [String: Any] {
+        guard let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg") else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 12
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("MUSIC_U=\(musicU); os=iOS;", forHTTPHeaderField: "Cookie")
-        request.httpBody = Data("params=\(params)".utf8)
+        request.setValue("https://y.qq.com/", forHTTPHeaderField: "Referer")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
@@ -79,37 +303,92 @@ enum NetEaseDynamicCover {
         }
         return json
     }
+}
 
-    private static func eapiParams(path: String, payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload, options: [])
-        let json = String(decoding: data, as: UTF8.self)
-        let signInput = "nobody\(path)use\(json)md5forencrypt"
-        let sign = Insecure.MD5.hash(data: Data(signInput.utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        let full = "\(path)-36cd479b6b5-\(json)-36cd479b6b5-\(sign)"
-        return aesECBHex(full, key: eapiKey)
+// MARK: - 酷狗音乐
+
+enum KugouDynamicCover {
+    private static let salt = "OIlwieks28dk2k092lksi2UIkp"
+
+    static func albumAudioID(for track: Track) -> String? {
+        guard track.provider == .kugou else { return nil }
+        if let value = track.platformSong?.kugou?.albumAudioID, !value.isEmpty { return value }
+        if let value = track.platformSong?.kugou?.mixSongID, !value.isEmpty { return value }
+        guard let data = track.platformSong?.reference.pluginData else { return nil }
+        for key in ["kugouAlbumAudioId", "kugouAlbumAudioID", "kugouMixSongID", "kugouMixSongId"] {
+            if let value = data[key]?.string, !value.isEmpty { return value }
+            if let number = data[key]?.int, number > 0 { return String(number) }
+        }
+        return nil
     }
 
-    private static func aesECBHex(_ text: String, key: String) -> String {
-        let input = Data(text.utf8)
-        let keyData = Data(key.utf8)
-        var output = Data(count: input.count + kCCBlockSizeAES128)
-        let outputCapacity = output.count
-        var outputLength = 0
-        let status = output.withUnsafeMutableBytes { outBytes in
-            input.withUnsafeBytes { inBytes in
-                keyData.withUnsafeBytes { keyBytes in
-                    CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES),
-                            CCOptions(kCCOptionECBMode | kCCOptionPKCS7Padding),
-                            keyBytes.baseAddress, kCCKeySizeAES128, nil,
-                            inBytes.baseAddress, input.count,
-                            outBytes.baseAddress, outputCapacity, &outputLength)
-                }
+    private static func albumID(for track: Track) -> String? {
+        if let value = track.platformSong?.kugou?.albumID, !value.isEmpty { return value }
+        if let data = track.platformSong?.reference.pluginData {
+            for key in ["kugouAlbumId", "kugouAlbumID"] {
+                if let value = data[key]?.string, !value.isEmpty { return value }
+                if let number = data[key]?.int, number > 0 { return String(number) }
+            }
+            if let album = data["_album"]?.object {
+                if let value = album["id"]?.string, !value.isEmpty { return value }
             }
         }
-        guard status == kCCSuccess else { return "" }
-        output.removeSubrange(outputLength..<output.count)
-        return output.map { String(format: "%02X", $0) }.joined()
+        return nil
+    }
+
+    static func videoURL(for track: Track, session: URLSession) async throws -> URL? {
+        guard let audioID = albumAudioID(for: track), let audioNumber = Int64(audioID), audioNumber > 0 else { return nil }
+        let albumNumber = albumID(for: track).flatMap { Int64($0) } ?? 0
+        let dataJSON = albumNumber > 0
+            ? "[{\"album_audio_id\":\(audioNumber),\"album_id\":\(albumNumber)}]"
+            : "[{\"album_audio_id\":\(audioNumber)}]"
+        let query = "audioPlay"
+        let paramsString = "appid=1005clientver=20489data=\(dataJSON)isCdn=1query=\(query)"
+        let signature = Self.md5Hex(salt + paramsString + salt)
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()"))
+        let encodedData = dataJSON.addingPercentEncoding(withAllowedCharacters: allowed) ?? dataJSON
+        let urlString = "https://kmrcdn.service.kugou.com/v2/album/audio?appid=1005&clientver=20489&data=\(encodedData)&isCdn=1&query=\(query)&signature=\(signature)"
+        guard let url = URL(string: urlString) else { throw URLError(.badURL) }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 12
+        request.setValue("-", forHTTPHeaderField: "dfid")
+        request.setValue("undefined", forHTTPHeaderField: "mid")
+        request.setValue(String(Int(Date().timeIntervalSince1970)), forHTTPHeaderField: "clienttime")
+        let (body, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+        guard let json = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+            throw URLError(.cannotParseResponse)
+        }
+        let status = (json["status"] as? NSNumber)?.intValue ?? -1
+        guard status == 1 else { throw URLError(.badServerResponse) }
+        guard let data = json["data"] as? [[String: Any]],
+              let first = data.first,
+              let dycover = first["dycover"] as? [String: Any] else { return nil }
+        var raw: String?
+        if let primary = dycover["h264_url"] as? String, !primary.isEmpty {
+            raw = primary
+        } else if let backups = dycover["h264_backup_url"] as? [Any] {
+            raw = backups.compactMap { $0 as? String }.first(where: { !$0.isEmpty })
+        }
+        guard let raw, let value = upgradedURL(raw) else { return nil }
+        return value
+    }
+
+    private static func upgradedURL(_ raw: String) -> URL? {
+        let value = raw.hasPrefix("//") ? "https:" + raw : raw
+        guard let url = URL(string: value), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        if components?.scheme?.lowercased() == "http" { components?.scheme = "https" }
+        return components?.url
+    }
+
+    private static func md5Hex(_ text: String) -> String {
+        Insecure.MD5.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 

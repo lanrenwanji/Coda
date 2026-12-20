@@ -341,9 +341,9 @@ final class NowPlayingManager {
                 applyAnimatedArtwork(track: track, videoURL: cachedVideo)
                 return
             }
-            // 二改 beta36：查动态封面期间不再先写静态 3:4 的 animated artwork。
+            // 二改 beta37：查本平台动态封面期间不再先写静态 3:4 的 animated artwork。
             // iOS 26 会锁住第一次拿到的 3:4 封面预览，后续再替换成动态视频时仍只显示静态封面；
-            // 等动态视频（网易云优先，Apple Music 兜底）拿到后再一次性发布，只有确实没有动态封面才回退静态。
+            // 等本平台动态视频（网易云 / QQ 音乐 / 酷狗音乐）拿到后再一次性发布，只有确实没有动态封面才回退静态。
             let trackID = track.id
             motionTask = Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -373,9 +373,9 @@ final class NowPlayingManager {
 
         let artworkID: String
         if let videoURL {
-            artworkID = "lyra.motion.original3x4v8." + videoURL.deletingPathExtension().lastPathComponent
+            artworkID = "lyra.motion.original3x4v9." + videoURL.deletingPathExtension().lastPathComponent
         } else {
-            artworkID = "lyra.static.fullbleed3x4v8." + String(track.id)
+            artworkID = "lyra.static.fullbleed3x4v9." + String(track.id)
         }
 
         // 二改 beta11：恢复之前用户认可的满屏封面效果——封面铺满 3:4 画布，
@@ -392,7 +392,7 @@ final class NowPlayingManager {
             },
             videoAssetFileURLRequestHandler: { _ in
                 guard let videoURL else { return nil }
-                // 二改 beta36：直接返回已规整为 3:4 的本地 mp4 文件（网易云或 Apple Music 原始动态封面）。
+                // 二改 beta37：直接返回已规整为 3:4 的本地 mp4 文件（本平台动态封面或 Apple Music 原始动态封面）。
                 return FileManager.default.fileExists(atPath: videoURL.path) ? videoURL : nil
             }
         )

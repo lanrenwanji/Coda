@@ -44,8 +44,8 @@ final class MotionCoverStore {
     static func albumKey(_ track: Track) -> String? {
         let album = RecordingMatcher.normalized(track.album.name)
         guard !album.isEmpty, let artist = track.artists.first.map({ RecordingArtistName.key($0.name) }), !artist.isEmpty else { return nil }
-        // 二改 beta36：缓存键升级，确保旧版只查 Apple Music、没查到动态封面的记录会重新尝试网易云动态封面。
-        return "v2|\(artist)|\(album)"
+        // 二改 beta37：缓存键加入平台并升级，避免旧版本跨平台 Apple Music 匹配记录影响本平台动态封面。
+        return "v3|\(track.provider.rawValue)|\(artist)|\(album)"
     }
 
     /// A song that was not found says nothing about the rest of its album.
@@ -55,18 +55,38 @@ final class MotionCoverStore {
 
     /// The saved video, without waiting.
     func cached(for track: Track) -> URL? {
+        if let native = PlatformDynamicCover.nativeKey(for: track), let file = entries[native]?.file {
+            let url = directory.appendingPathComponent(file)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
         guard let key = Self.albumKey(track), let file = entries[key]?.file else { return nil }
         let url = directory.appendingPathComponent(file)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// The video for the song's album, matched and downloaded when needed.
+    /// The video for the song, matched and downloaded when needed.
     func video(for track: Track) async -> URL? {
-        guard let album = Self.albumKey(track) else { return nil }
         if let url = cached(for: track) {
             try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
             return url
         }
+        // 二改 beta37：网易云 / QQ 音乐 / 酷狗音乐只匹配自己平台的动态封面，不再跨平台使用 Apple Music。
+        if let nativeKey = PlatformDynamicCover.nativeKey(for: track) {
+            if isCurrent(entries[nativeKey]) { return nil }
+            if let failed = failures[nativeKey], now().timeIntervalSince(failed) < Self.failureLifetime { return nil }
+            let task = inflight[nativeKey] ?? Task { try await self.loadNative(track, key: nativeKey) }
+            inflight[nativeKey] = task
+            defer { if inflight[nativeKey] == task { inflight[nativeKey] = nil } }
+            do {
+                return try await task.value
+            } catch {
+                failures[nativeKey] = now()
+                RunLog.warning(.playback, "\(track.provider.rawValue) 动态封面查找失败：\(RunLog.describe(error))")
+                return nil
+            }
+        }
+
+        guard let album = Self.albumKey(track) else { return nil }
         let song = Self.songKey(track, album: album)
         if isCurrent(entries[album]) || isCurrent(entries[song]) { return nil }
         if let failed = failures[song], now().timeIntervalSince(failed) < Self.failureLifetime { return nil }
@@ -85,52 +105,61 @@ final class MotionCoverStore {
         }
     }
 
-    private func load(_ track: Track, album: String, song: String) async throws -> URL? {
+    /// 下载本平台动态封面并规整为 3:4；返回 nil 表示该平台明确没有动态封面。
+    private func loadNative(_ track: Track, key: String) async throws -> URL? {
         let started = generation
-        // 二改 beta36：网易云歌曲优先使用网易云自己的动态封面，失败或没有时再回退 Apple Music。
-        if track.provider == .netease {
-            let musicU = MusicProvider.netease.platform.sessionCredentials["MUSIC_U"]
-            if let musicU, !musicU.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               let videoURL = await fetcher.netEaseVideo(for: track, musicU: musicU) {
-                let name = "netease-\(track.id).mp4"
-                let destination = directory.appendingPathComponent(name)
-                if !FileManager.default.fileExists(atPath: destination.path) {
-                    let raw = directory.appendingPathComponent(name + ".raw")
-                    do {
-                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                        try? FileManager.default.removeItem(at: raw)
-                        try await fetcher.downloadDirect(videoURL, to: raw)
-                        #if os(iOS)
-                        guard let normalized = await MotionCoverVideoNormalizer.ensureThreeByFour(source: raw, destination: destination) else {
-                            try? FileManager.default.removeItem(at: raw)
-                            throw MotionCoverStore.Failure.unusablePlaylist
-                        }
-                        if normalized.path != destination.path {
-                            try? FileManager.default.moveItem(at: normalized, to: destination)
-                        }
-                        #else
-                        try? FileManager.default.removeItem(at: destination)
-                        try FileManager.default.moveItem(at: raw, to: destination)
-                        #endif
-                        try? FileManager.default.removeItem(at: raw)
-                    } catch {
-                        try? FileManager.default.removeItem(at: raw)
-                        RunLog.warning(.playback, "网易云动态封面下载失败：\(RunLog.describe(error))")
-                    }
+        guard let fileName = PlatformDynamicCover.nativeFileName(for: track) else { return nil }
+        guard let videoURL = try await fetcher.nativeVideoURL(for: track) else {
+            guard generation == started else { return nil }
+            entries[key] = Entry(file: nil, matched: true, checkedAt: now())
+            save()
+            RunLog.info(.playback, "\(track.provider.rawValue) 没有本平台动态封面：\(track.name)")
+            return nil
+        }
+        let destination = directory.appendingPathComponent(fileName)
+        if !FileManager.default.fileExists(atPath: destination.path) {
+            let raw = directory.appendingPathComponent(fileName + ".raw")
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try? FileManager.default.removeItem(at: raw)
+                try await fetcher.downloadDirect(videoURL, to: raw)
+                #if os(iOS)
+                guard let normalized = await MotionCoverVideoNormalizer.ensureThreeByFour(source: raw, destination: destination) else {
+                    try? FileManager.default.removeItem(at: raw)
+                    throw MotionCoverStore.Failure.unusablePlaylist
                 }
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    guard generation == started else {
-                        try? FileManager.default.removeItem(at: destination)
-                        return nil
-                    }
-                    entries[album] = Entry(file: name, matched: true, checkedAt: now())
-                    trim(keeping: name)
-                    save()
-                    RunLog.info(.playback, "已匹配动态封面（网易云歌曲 \(track.id)）")
-                    return destination
+                if normalized.path != destination.path {
+                    try? FileManager.default.removeItem(at: destination)
+                    try FileManager.default.moveItem(at: normalized, to: destination)
                 }
+                #else
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: raw, to: destination)
+                #endif
+                try? FileManager.default.removeItem(at: raw)
+            } catch {
+                try? FileManager.default.removeItem(at: raw)
+                RunLog.warning(.playback, "\(track.provider.rawValue) 动态封面下载失败：\(RunLog.describe(error))")
+                throw error
             }
         }
+        guard FileManager.default.fileExists(atPath: destination.path) else {
+            throw MotionCoverStore.Failure.badResponse
+        }
+        guard generation == started else {
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
+        entries[key] = Entry(file: fileName, matched: true, checkedAt: now())
+        trim(keeping: fileName)
+        save()
+        RunLog.info(.playback, "已匹配动态封面（\(track.provider.rawValue) 本平台：\(track.name)）")
+        return destination
+    }
+
+    /// 没有本平台动态封面的平台（汽水、波点及其他插件平台）沿用 Apple Music 匹配。
+    private func load(_ track: Track, album: String, song: String) async throws -> URL? {
+        let started = generation
         switch try await fetcher.find(track) {
         case .video(let albumID, let playlist):
             let name = "\(albumID).mp4"
@@ -239,8 +268,8 @@ struct MotionCoverFetcher: Sendable {
         ).find(track)
     }
 
-    func netEaseVideo(for track: Track, musicU: String) async -> URL? {
-        await NetEaseDynamicCover.videoURL(for: track, musicU: musicU, session: session)
+    func nativeVideoURL(for track: Track) async throws -> URL? {
+        try await PlatformDynamicCover.nativeVideoURL(for: track, session: session)
     }
 
     func downloadDirect(_ url: URL, to destination: URL) async throws {
