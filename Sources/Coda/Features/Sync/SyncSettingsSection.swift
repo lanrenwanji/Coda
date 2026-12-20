@@ -133,12 +133,11 @@ struct SyncSettingsSection: View {
             switch result {
             case .success(let directories):
                 guard let directory = directories.first else { return }
-                guard directories.count == 1 else {
-                    connectionError = String(localized: "只能选择一个同步文件夹，请重新选择")
-                    return
-                }
                 connectionError = nil
-                Task { await sync.connect(to: directory) }
+                // 在 picker 回调里同步开启安全作用域，避免等待异步任务时
+                // File Provider 的临时授权失效；随后由同步仓库接管并在断开时释放。
+                let scopeStarted = directory.startAccessingSecurityScopedResource()
+                Task { await sync.connect(to: directory, scopeStarted: scopeStarted) }
             case .failure(let error):
                 if (error as? CocoaError)?.code != .userCancelled {
                     connectionError = error.localizedDescription

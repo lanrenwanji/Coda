@@ -88,6 +88,15 @@ struct StorageSpaceSections: View {
                     }
                 }
 
+                Picker(selection: $settings.imageCacheSizeMB) {
+                    ForEach(SettingsManager.imageCacheSizeOptionsMB, id: \.self) { megabytes in
+                        Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
+                    }
+                } label: {
+                    Label("图片缓存上限", systemImage: "photo")
+                }
+                .accessibilityIdentifier("storageImageCacheLimit")
+
                 if let message = model.message ?? (model.snapshot?.partial == true ? String(localized: "部分存储信息不可用") : nil) {
                     Text(message).font(Theme.Typography.caption).foregroundStyle(.secondary).accessibilityAddTraits(.updatesFrequently)
                 }

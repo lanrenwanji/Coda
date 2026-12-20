@@ -41,19 +41,23 @@ actor SyncRepository {
         playbackStore = PlaybackSyncStore(now: now)
     }
 
-    func connect(to selectedURL: URL, connectionID: UUID) throws -> Data {
+    func connect(to selectedURL: URL, connectionID: UUID, scopeAlreadyStarted: Bool = false) throws -> Data {
         disconnect()
-        if selectedURL.startAccessingSecurityScopedResource() { scopedURL = selectedURL }
+        if scopeAlreadyStarted {
+            scopedURL = selectedURL
+        } else if selectedURL.startAccessingSecurityScopedResource() {
+            scopedURL = selectedURL
+        }
         do {
-            let containsRepository = FileManager.default.fileExists(
-                atPath: selectedURL.appendingPathComponent("repository.json").path
-            )
-            let root = containsRepository || selectedURL.lastPathComponent == CodaIdentity.syncDirectoryName
-                ? selectedURL : selectedURL.appendingPathComponent(CodaIdentity.syncDirectoryName, isDirectory: true)
-            try coordinate(root, writing: true) { url in
-                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            }
-            return try connectAuthorizedDirectory(root, connectionID: connectionID)
+            let root = repositoryRoot(in: selectedURL)
+            // 在 iCloud Drive 等 File Provider 文件夹里，直接对尚不存在的子目录做
+            // NSFileCoordinator 写入可能报错；先在已授权的父目录内创建目录，再
+            // 由 validateRepository 协调写入 repository.json。
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            // 二改 beta50：保存用户实际选中的文件夹（而不是其内部新建的子目录）的
+            // 书签，iOS 上使用 .minimalBookmark，保证选完文件夹后能立即保存并在
+            // 重启后恢复访问。
+            return try connectAuthorizedDirectory(root, bookmarkSource: selectedURL, connectionID: connectionID)
         } catch {
             disconnect()
             throw error
@@ -70,7 +74,8 @@ actor SyncRepository {
         #endif
         let url: URL
         do {
-            url = try URL(resolvingBookmarkData: bookmark, options: options, bookmarkDataIsStale: &stale)
+            url = try URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil,
+                          bookmarkDataIsStale: &stale)
         } catch {
             let failure = error as NSError
             log.error("Could not restore directory authorization: \(failure.domain, privacy: .public) (\(failure.code)): \(failure.localizedDescription, privacy: .public)")
@@ -81,22 +86,31 @@ actor SyncRepository {
         if url.startAccessingSecurityScopedResource() { scopedURL = url }
         do {
             try checkDirectory(url)
-            return try connectAuthorizedDirectory(url, connectionID: connectionID)
+            let root = repositoryRoot(in: url)
+            return try connectAuthorizedDirectory(root, bookmarkSource: url, connectionID: connectionID)
         } catch {
             disconnect()
             throw error
         }
     }
 
+    private func repositoryRoot(in container: URL) -> URL {
+        let containsRepository = FileManager.default.fileExists(
+            atPath: container.appendingPathComponent("repository.json").path
+        )
+        return containsRepository || container.lastPathComponent == CodaIdentity.syncDirectoryName
+            ? container : container.appendingPathComponent(CodaIdentity.syncDirectoryName, isDirectory: true)
+    }
+
     /// The caller owns directory authorization until failure or disconnect.
-    private func connectAuthorizedDirectory(_ root: URL, connectionID: UUID) throws -> Data {
+    private func connectAuthorizedDirectory(_ root: URL, bookmarkSource: URL, connectionID: UUID) throws -> Data {
         try validateRepository(at: root)
         let bookmark: Data
         do {
             #if os(macOS)
-            bookmark = try root.bookmarkData(options: .withSecurityScope)
+            bookmark = try bookmarkSource.bookmarkData(options: .withSecurityScope)
             #else
-            bookmark = try root.bookmarkData(options: .minimalBookmark)
+            bookmark = try bookmarkSource.bookmarkData(options: .minimalBookmark)
             #endif
         } catch {
             let failure = error as NSError
@@ -379,16 +393,16 @@ actor SyncRepository {
 
     private func validateRepository(at directory: URL) throws {
         let file = directory.appendingPathComponent("repository.json")
-        try coordinate(file, writing: true) { url in
-            if FileManager.default.fileExists(atPath: url.path) {
+        try coordinate(directory, writing: true) { _ in
+            if FileManager.default.fileExists(atPath: file.path) {
                 do {
-                    let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: url))
+                    let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: file))
                     guard manifest.application == "Coda" else { throw SyncError.invalidRecord }
                     guard manifest.schemaVersion == 1 else { throw SyncError.newerVersion }
                 } catch is DecodingError { throw SyncError.invalidRecord }
             } else {
                 let manifest = Manifest(application: "Coda", schemaVersion: 1)
-                try JSONEncoder().encode(manifest).write(to: url, options: .atomic)
+                try JSONEncoder().encode(manifest).write(to: file, options: .atomic)
             }
         }
     }

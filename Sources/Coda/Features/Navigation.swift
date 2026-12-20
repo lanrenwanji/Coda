@@ -148,6 +148,7 @@ enum SidebarItem: Hashable {
 enum Destination: Hashable {
     case sidebar(SidebarItem)
     case downloaded, downloadTasks
+    case localMusic
     case settings(SettingsPage)
     case playlist(Int)
     case radarPlaylist(Int)
@@ -256,6 +257,8 @@ struct DestinationsModifier: ViewModifier {
             DownloadedMusicView()
         case .downloadTasks:
             DownloadTasksView()
+        case .localMusic:
+            LocalMusicView()
         case .settings(let page):
             SettingsPageView(page: page)
         case .playlist(let id):

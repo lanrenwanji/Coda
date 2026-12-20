@@ -196,22 +196,31 @@ final class SyncService: ObservableObject {
         }
     }
 
-    func connect(to directory: URL) async {
+    func connect(to directory: URL, scopeStarted: Bool = false) async {
         let previousConnectionID = invalidateConnection()
         let activeConnectionID = connectionID
+        var handedOffScope = false
+        defer {
+            if scopeStarted && !handedOffScope {
+                directory.stopAccessingSecurityScopedResource()
+            }
+        }
         do {
             await repository.disconnect(connectionID: previousConnectionID)
             guard connectionID == activeConnectionID else { return }
             let identity = try await deviceIdentity()
             guard connectionID == activeConnectionID else { return }
             revisionClock = SyncRevisionClock(defaults: defaults, deviceID: identity, deviceName: deviceName)
-            let bookmark = try await repository.connect(to: directory, connectionID: activeConnectionID)
+            let bookmark = try await repository.connect(to: directory, connectionID: activeConnectionID,
+                                                        scopeAlreadyStarted: scopeStarted)
+            handedOffScope = true
             guard connectionID == activeConnectionID else { return }
             defaults.set(bookmark, forKey: Keys.bookmark)
             try await activateConnection(activeConnectionID)
         } catch {
             guard connectionID == activeConnectionID else { return }
             connected = false
+            RunLog.error(.sync, "连接同步文件夹失败：\(RunLog.describe(error))")
             errorMessage = error.localizedDescription
         }
     }

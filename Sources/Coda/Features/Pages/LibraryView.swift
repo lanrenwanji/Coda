@@ -115,6 +115,9 @@ struct LibraryView: View {
                 openPhoneShortcut(.playRanking)
             })
         }
+        extras.append(LibraryShortcut(title: String(localized: "本地歌曲"), icon: "folder") {
+            openPhoneShortcut(.localMusic, requiresLogin: false)
+        })
         extras.append(LibraryShortcut(title: String(localized: "听歌报告"), icon: "chart.pie") {
             openPhoneShortcut(.listeningReport, requiresLogin: false)
         })

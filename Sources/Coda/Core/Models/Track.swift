@@ -89,6 +89,26 @@ struct Track: Codable, Hashable, Identifiable {
         embeddedPrivilege = nil
     }
 
+    /// 二改 beta50：本地文件夹同步导入的歌曲。使用固定的负数 id 与播放页/队列区分，
+    /// 不关联任何在线音乐平台；播放由 PlayerService 直接读取本地文件。
+    init(localID: Int, name: String, artist: String, album: String, durationMS: Int, artworkURL: URL?) {
+        id = localID
+        self.name = name
+        platformSong = nil
+        artists = [ArtistRef(id: 0, name: artist)]
+        self.album = AlbumRef(id: 0, name: album, picUrl: artworkURL?.absoluteString)
+        self.durationMS = durationMS
+        alias = []
+        transNames = []
+        fee = 0
+        mvID = 0
+        trackNo = 0
+        disc = nil
+        noCopyright = false
+        isCloud = false
+        embeddedPrivilege = nil
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)

@@ -1,1 +1,1 @@
-2026-12-20 beta49 atomic-lockscreen-fullscreen-dynamic-swap
+2026-12-20 beta50 lockscreen-direct-local-music-sync-icloud-fix-image-cache-limit

@@ -325,6 +325,7 @@ final class SettingsManager: ObservableObject {
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
+        static let imageCacheSizeMB = "settings.imageCacheSizeMB"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -478,6 +479,28 @@ final class SettingsManager: ObservableObject {
                 return
             }
             UserDefaults.standard.set(audioCacheSizeMB, forKey: Keys.audioCacheSizeMB)
+        }
+    }
+
+    /// 二改 beta50：图片缓存上限（MB），超出后按最早访问时间清理旧缓存。
+    static let imageCacheSizeOptionsMB = [100, 256, 512, 1_024]
+    static let defaultImageCacheSizeMB = 512
+
+    static func normalizedImageCacheSizeMB(_ value: Int) -> Int {
+        imageCacheSizeOptionsMB.min(by: { abs($0 - value) < abs($1 - value) }) ?? defaultImageCacheSizeMB
+    }
+
+    @Published var imageCacheSizeMB: Int {
+        didSet {
+            let normalizedValue = Self.normalizedImageCacheSizeMB(imageCacheSizeMB)
+            guard normalizedValue == imageCacheSizeMB else {
+                imageCacheSizeMB = normalizedValue
+                return
+            }
+            RunLog.setting("图片缓存上限", oldValue, imageCacheSizeMB)
+            UserDefaults.standard.set(imageCacheSizeMB, forKey: Keys.imageCacheSizeMB)
+            let bytes = Int64(imageCacheSizeMB) * 1_000_000
+            Task { try? await ImageCache.shared.setMaximumDiskBytes(bytes) }
         }
     }
 
@@ -671,6 +694,11 @@ final class SettingsManager: ObservableObject {
         let normalizedAudioCacheSizeMB = Self.normalizedAudioCacheSizeMB(storedAudioCacheSizeMB)
         audioCacheSizeMB = normalizedAudioCacheSizeMB
         defaults.set(normalizedAudioCacheSizeMB, forKey: Keys.audioCacheSizeMB)
+        let storedImageCacheSizeMB = defaults.object(forKey: Keys.imageCacheSizeMB) as? Int
+            ?? Self.defaultImageCacheSizeMB
+        let normalizedImageCacheSizeMB = Self.normalizedImageCacheSizeMB(storedImageCacheSizeMB)
+        imageCacheSizeMB = normalizedImageCacheSizeMB
+        defaults.set(normalizedImageCacheSizeMB, forKey: Keys.imageCacheSizeMB)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) ?? .auto
         defaults.removeObject(forKey: "settings.nowPlayingMode")
         showLyricsTranslation = defaults.object(forKey: Keys.showTranslation) as? Bool ?? true

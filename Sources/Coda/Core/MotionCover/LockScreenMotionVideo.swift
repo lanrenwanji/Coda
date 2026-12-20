@@ -65,9 +65,16 @@ actor LockScreenMotionVideoStore {
             image: image,
             targetSize: target,
             safeWidthFraction: 1.0
-        ), let cgImage = composed.cgImage else { return nil }
+        ), let cgImage = composed.cgImage else {
+            RunLog.warning(.playback, "锁屏静态占位视频合成图片失败")
+            return nil
+        }
+        RunLog.info(.playback, "锁屏静态占位视频开始生成（1440x1920，2 帧）")
         let fps: Int32 = 2
-        guard let (writer, input) = makeWriter(destination: destination, target: target, fps: fps) else { return nil }
+        guard let (writer, input) = makeWriter(destination: destination, target: target, fps: fps) else {
+            RunLog.warning(.playback, "锁屏静态占位视频写入器创建失败")
+            return nil
+        }
         let temporary = writer.outputURL
         defer {
             if writer.status != .completed {
@@ -79,6 +86,7 @@ actor LockScreenMotionVideoStore {
         do {
             try writer.start()
         } catch {
+            RunLog.warning(.playback, "锁屏静态占位视频启动失败：\(RunLog.describe(error))")
             return nil
         }
         writer.startSession(atSourceTime: .zero)
@@ -101,12 +109,14 @@ actor LockScreenMotionVideoStore {
         receiver.finish()
         await writer.finishWriting()
         guard writer.status == .completed, await isValidVideo(temporary) else {
+            RunLog.warning(.playback, "锁屏静态占位视频输出无效")
             try? FileManager.default.removeItem(at: temporary)
             return nil
         }
         do {
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: temporary, to: destination)
+            RunLog.info(.playback, "锁屏静态占位视频已生成（1440x1920，2 帧）")
             return destination
         } catch {
             try? FileManager.default.removeItem(at: temporary)

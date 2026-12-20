@@ -16,7 +16,7 @@ actor ImageCache {
     }
     private nonisolated(unsafe) let memory = NSCache<NSString, Entry>()
     private nonisolated let lifetime: TimeInterval
-    private let maximumDiskBytes: Int64
+    private var maximumDiskBytes: Int64
     private nonisolated let now: @Sendable () -> Date
     private var diskBytes: Int64?
     /// Tracks filenames currently present on disk once scanned so misses skip
@@ -34,7 +34,8 @@ actor ImageCache {
     private var inflight: [String: Request] = [:]
 
     init(directory: URL = CodaPaths.imageCache, session: URLSession = .shared,
-         lifetime: TimeInterval = 30 * 86_400, maximumDiskBytes: Int64 = 256 * 1_024 * 1_024,
+         lifetime: TimeInterval = 30 * 86_400,
+         maximumDiskBytes: Int64 = Int64((UserDefaults.standard.object(forKey: "settings.imageCacheSizeMB") as? Int) ?? 512) * 1_000_000,
          now: @escaping @Sendable () -> Date = { Date() },
          offlineArtwork: @escaping @Sendable (URL) async -> Data? = { await ImageCache.loadOfflineArtwork(for: $0) }) {
         self.directory = directory
@@ -69,6 +70,13 @@ actor ImageCache {
         let key = url.absoluteString
         let sourceURL = url.imageSourceURL
         let requestGeneration = generation
+        // 二改 beta50：本地歌曲内嵌封面是 file:// URL，直接读文件，不走网络/离线封面查找。
+        if url.isFileURL {
+            guard let data = try? Data(contentsOf: url),
+                  let image = await Self.decoded(data, for: url) else { return nil }
+            store(image, url: url, fetchedAt: now(), generation: requestGeneration)
+            return image
+        }
         if let existing = inflight[key], existing.generation == requestGeneration {
             if let onCachedImage, let preview = existing.preview { await onCachedImage(preview) }
             return await existing.task.value
@@ -193,6 +201,12 @@ actor ImageCache {
         guard self.generation == generation else { return }
         memory.setObject(Entry(image, fetchedAt: fetchedAt), forKey: url.absoluteString as NSString,
                          cost: Int(image.size.width * image.size.height * 4))
+    }
+
+    /// 二改 beta50：设置里调整图片缓存上限后立即按访问时间清理最早的缓存。
+    func setMaximumDiskBytes(_ bytes: Int64) throws {
+        maximumDiskBytes = max(0, bytes)
+        try trimDisk()
     }
 
     private func touch(_ url: URL) {

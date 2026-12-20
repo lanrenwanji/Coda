@@ -1575,7 +1575,9 @@ final class PlayerService: ObservableObject {
         fmLoadID = nil
         cancelQishuiFeedLoad()
         qishuiFeedDrained = false
-        PlatformCatalogStore.shared.restore(track)
+        if !LocalMusicStore.isLocalID(track.id) {
+            PlatformCatalogStore.shared.restore(track)
+        }
         offlineScan?.cancel()
         offlineScan = nil
         offlineScanID = UUID()
@@ -1647,6 +1649,22 @@ final class PlayerService: ObservableObject {
                                 localLease: OfflinePlaybackLease? = nil,
                                 skipsLocalCopies: Bool = false,
                                 resumeAt: TimeInterval = 0) async {
+        // 二改 beta50：本地歌曲直接播放同步进 App 的文件，不查询任何在线音源。
+        if LocalMusicStore.isLocalID(track.id) {
+            guard let fileURL = LocalMusicStore.shared.localFileURL(for: track.id),
+                  FileManager.default.fileExists(atPath: fileURL.path) else {
+                guard generation == resolveGeneration else { return }
+                ToastCenter.shared.show(String(localized: "本地文件已不可用，请重新同步文件夹"))
+                handleUnplayable(track)
+                return
+            }
+            servedQuality = AudioQualityCheck.localLevel(url: fileURL, reported: nil)
+            servedQishuiQualityOption = nil
+            externalSource = nil
+            _ = await loadResolvedURL(track, url: fileURL, durationMS: track.durationMS > 0 ? track.durationMS : nil,
+                                      generation: generation, resumeAt: resumeAt)
+            return
+        }
         let goal = QualityRace.Goal.current
         let cacheEnabled = SettingsManager.shared.enableAudioCache && !skipsLocalCopies
         // A stream found by a fresh resolution is the best the sources had
@@ -2229,6 +2247,17 @@ final class PlayerService: ObservableObject {
 
     private func loadLyrics(for track: Track, generation: Int, userInitiated: Bool = false) async {
         guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
+        if LocalMusicStore.isLocalID(track.id) {
+            lyricsLoad?.task.cancel()
+            lyricsLoad = nil
+            lyricsLoadFailed = false
+            lyricsSourceLoading = false
+            lyrics = LocalMusicStore.shared.lyrics(for: track)
+            resolvedLyricsSource = nil
+            lyricsLoadFailed = lyrics == nil
+            updateLyricsCursor(at: livePlaybackTime)
+            return
+        }
         if let pending = lyricsLoad, pending.trackID == track.id, pending.generation == generation {
             await pending.task.value
             return
@@ -2866,6 +2895,7 @@ final class PlayerService: ObservableObject {
     private func scrobbleStartIfNeeded() {
         guard let track = currentTrack else { return }
         localHistory.begin(track)
+        if LocalMusicStore.isLocalID(track.id) { return }
         if !isTrial { cloudHistoryReporter.begin(track) }
         let report = PlaybackReport(track: track, position: engine.currentPlaybackTime ?? progress,
                                     sourceID: source.sourceID > 0 ? source.sourceID : track.album.id,
@@ -2874,6 +2904,10 @@ final class PlayerService: ObservableObject {
     }
 
     private func scrobbleIfNeeded(completed: Bool) {
+        if let track = currentTrack, LocalMusicStore.isLocalID(track.id) {
+            localHistory.finish()
+            return
+        }
         cloudHistoryReporter.finish()
         localHistory.finish()
         if source.qishuiFeed != nil { qishuiContinuation.record(currentTrack, position: progress) }

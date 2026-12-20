@@ -256,15 +256,12 @@ final class NowPlayingManager {
         #endif
         let playing = player?.isPlaying ?? true
         let previousSquareArtwork = info[MPMediaItemPropertyArtwork]
-        let previousAnimatedKey: String?
-        let previousAnimatedArtwork: Any?
-        if #available(iOS 26.0, *) {
-            previousAnimatedKey = activeAnimatedArtworkKey
-            previousAnimatedArtwork = previousAnimatedKey.flatMap { info[$0] }
-        } else {
-            previousAnimatedKey = nil
-            previousAnimatedArtwork = nil
-        }
+        // 二改 beta50：切歌时不再沿用上一首的 3:4 全屏封面，否则动态封面未及时
+        // 替换时会一直显示上一首的旧画面。新曲的静态 3:4 会由 prepareArtwork
+        // 立刻与方图原子发布。
+        activeAnimatedArtwork = nil
+        activeAnimatedArtworkKey = nil
+        activeAnimatedArtworkTrackID = nil
         info = [
             MPMediaItemPropertyTitle: track.name,
             MPMediaItemPropertyArtist: track.artistNames,
@@ -282,10 +279,6 @@ final class NowPlayingManager {
         // beta35：同时保留上一首方图，保证切歌瞬间方图与 3:4 封面都不断档。
         if let previousSquareArtwork {
             info[MPMediaItemPropertyArtwork] = previousSquareArtwork
-        }
-        if #available(iOS 26.0, *), let previousAnimatedKey, let previousAnimatedArtwork,
-           track.album.picUrl?.isEmpty == false || SettingsManager.shared.motionCoverEnabled {
-            info[previousAnimatedKey] = previousAnimatedArtwork
         }
         publishNowPlayingInfo()
         MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
@@ -389,7 +382,7 @@ final class NowPlayingManager {
             #endif
         }
 
-        guard SettingsManager.shared.motionCoverEnabled else { return }
+        guard SettingsManager.shared.motionCoverEnabled, !LocalMusicStore.isLocalID(trackID) else { return }
 
         // 3. 静态全屏封面已经显示，后台再慢慢匹配并重编码真实动态封面。
         var videoURL = await MotionCoverStore.shared.video(for: track)
@@ -402,41 +395,48 @@ final class NowPlayingManager {
 
         #if os(iOS) && compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            let dynamicURL = await LockScreenMotionVideoStore.shared.video(
-                sourceVideo: videoURL,
-                coverImage: squareImage,
-                trackID: trackID
-            )
-            guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
-            guard let dynamicURL else { return }
-            let target = CGSize(width: 1440, height: 1920)
-            var preview = staticPreview
-            if preview == nil, let squareImage {
-                preview = ThreeFourArtwork.compose(image: squareImage, targetSize: target, safeWidthFraction: 1.0)
+            // 二改 beta50：MotionCoverStore 产出的视频已经统一规整为 3:4，直接作为
+            // MPMediaItemAnimatedArtwork 的视频源发布，不再二次重编码。此前的
+            // 逐帧重编码在真实动态源上会卡住 finishWriting，导致动态封面永远
+            // 推不到锁屏，连静态 3:4 全屏封面也被一起拖住。
+            guard await LockScreenMotionVideoStore.isValidVideo(videoURL) else {
+                RunLog.warning(.playback, "动态封面视频无效，保留静态全屏封面：\(track.name)")
+                return
             }
+            let ratio = await Self.videoAspectRatio(of: videoURL)
+            guard let ratio, ratio >= 0.72, ratio <= 0.78 else {
+                RunLog.warning(.playback, "动态封面比例不是 3:4（\(ratio ?? -1)），保留静态全屏封面：\(track.name)")
+                return
+            }
+            let target = CGSize(width: 1440, height: 1920)
+            var preview = await Self.previewFrame(of: videoURL, targetSize: target)
             if preview == nil {
-                preview = await Self.previewFrame(of: dynamicURL, targetSize: target)
+                preview = staticPreview
+            }
+            if preview == nil, let squareImage {
+                preview = ThreeFourArtwork.compose(
+                    image: squareImage,
+                    targetSize: target,
+                    safeWidthFraction: 1.0
+                )
             }
             guard !Task.isCancelled, player?.currentTrack?.id == trackID else { return }
             guard let preview else { return }
             let key = MPNowPlayingInfoProperty3x4AnimatedArtwork
             let artwork = Self.makeAnimatedArtwork(
                 trackID: trackID,
-                videoURL: dynamicURL,
+                videoURL: videoURL,
                 previewImage: preview,
-                videoProvider: { dynamicURL }
+                videoProvider: { videoURL }
             )
             activeAnimatedArtwork = artwork
             activeAnimatedArtworkKey = key
             activeAnimatedArtworkTrackID = trackID
             info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
             info[key] = artwork
-            if let squareImage {
-                info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: squareImage.size) { _ in squareImage }
-            }
             publishNowPlayingInfo()
             MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
-            RunLog.info(.playback, "已发布锁屏动态封面（1440x1920）：\(track.name)")
+            RunLog.info(.playback, "已发布锁屏动态封面（3:4 源直推）：\(track.name) · \(videoURL.lastPathComponent)")
         }
         #endif
     }

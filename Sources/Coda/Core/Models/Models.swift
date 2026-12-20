@@ -646,6 +646,8 @@ extension String {
     }
 
     func resizedImageURL(_ size: Int) -> URL? {
+        // 二改 beta50：本地歌曲封面/本地文件 URL 不做 CDN 尺寸改写，原样返回。
+        if let direct = URL(string: self), direct.isFileURL { return direct }
         // A liked-playlist cover keeps its local marker across CDN resizing.
         if let marked = URL(string: self), marked.isLikedPlaylistCover {
             return marked.removingLikedPlaylistCoverMarker.absoluteString.resizedImageURL(size)?.markedAsLikedPlaylistCover
