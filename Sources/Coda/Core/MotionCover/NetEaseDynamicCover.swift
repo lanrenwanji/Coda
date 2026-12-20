@@ -94,6 +94,7 @@ enum NetEaseDynamicCover {
         let input = Data(text.utf8)
         let keyData = Data(key.utf8)
         var output = Data(count: input.count + kCCBlockSizeAES128)
+        let outputCapacity = output.count
         var outputLength = 0
         let status = output.withUnsafeMutableBytes { outBytes in
             input.withUnsafeBytes { inBytes in
@@ -102,7 +103,7 @@ enum NetEaseDynamicCover {
                             CCOptions(kCCOptionECBMode | kCCOptionPKCS7Padding),
                             keyBytes.baseAddress, kCCKeySizeAES128, nil,
                             inBytes.baseAddress, input.count,
-                            outBytes.baseAddress, output.count, &outputLength)
+                            outBytes.baseAddress, outputCapacity, &outputLength)
                 }
             }
         }
