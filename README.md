@@ -202,13 +202,3 @@ iPhone 横屏时，音乐库、歌单与专辑变成带倒影的封面流，滑�
 | [FFmpeg/FFmpeg](https://github.com/FFmpeg/FFmpeg)                                                                                    | MP4 重排思路                                     | 参考 |
 
 Lyra 以 [AGPL-3.0-or-later](LICENSE) 发布；部分改编文件保留原许可证，并在文件头以 `SPDX-License-Identifier` 标明。
-
-## 支持 Lyra
-
-Lyra 开源免费。如果它对你有帮助，欢迎自愿捐赠，支持后续开发。
-
-<p align="center">
-  <img src="site/assets/donate-wechat.png" width="30%" alt="Lyra 微信支付收款码">
-  <img src="site/assets/donate-alipay.png" width="30%" alt="Lyra 支付宝收款码">
-</p>
-<p align="center"><sub>微信扫一扫 · 支付宝扫一扫</sub></p>
