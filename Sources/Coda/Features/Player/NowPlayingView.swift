@@ -290,14 +290,23 @@ struct NowPlayingView: View {
                 }
                 .overlay {
                     if usesPortraitLayout(size: size), portraitShowsArtwork {
+                        // 二改 beta25：全屏封面模式下不把空余区域压黑，保留锁屏同款整屏虚化背景；
+                        // 仅保留很轻的上下过渡保证白色文字可读。
                         LinearGradient(
-                            stops: [
-                                .init(color: .black.opacity(0.28), location: 0),
-                                .init(color: .black.opacity(0.06), location: 0.22),
-                                .init(color: .black.opacity(0), location: 0.45),
-                                .init(color: .black.opacity(0.20), location: 0.66),
-                                .init(color: .black.opacity(0.72), location: 1),
-                            ],
+                            stops: portraitArtworkFullscreen
+                                ? [
+                                    .init(color: .black.opacity(0.12), location: 0),
+                                    .init(color: .black.opacity(0), location: 0.18),
+                                    .init(color: .black.opacity(0), location: 0.68),
+                                    .init(color: .black.opacity(0.32), location: 1),
+                                ]
+                                : [
+                                    .init(color: .black.opacity(0.28), location: 0),
+                                    .init(color: .black.opacity(0.06), location: 0.22),
+                                    .init(color: .black.opacity(0), location: 0.45),
+                                    .init(color: .black.opacity(0.20), location: 0.66),
+                                    .init(color: .black.opacity(0.72), location: 1),
+                                ],
                             startPoint: .top, endPoint: .bottom
                         )
                         .allowsHitTesting(false)

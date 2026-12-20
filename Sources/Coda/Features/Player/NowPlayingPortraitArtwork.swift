@@ -70,10 +70,8 @@ struct NowPlayingPortraitArtwork: View {
     }
 }
 
-/// 二改 beta24：全屏封面严格复刻锁屏封面排版——
-/// 背景为同一封面的整屏虚化氛围层；前景为与锁屏 `ThreeFourArtwork` 相同的
-/// 3:4 aspect-fill 构图（保留完整高度、裁掉左右两侧），满屏宽显示、顶部贴近安全区，
-/// 因此不再出现“整屏全糊”或“方形封面与锁屏不一样”的问题。
+/// 二改 beta25：全屏静态封面保持原始 1:1 方形，不再按 3:4 裁切；
+/// 没有封面的区域使用同一封面整屏高斯虚化铺底，与锁屏封面层次一致。
 struct NowPlayingFullBleedArtwork: View {
     let image: PlatformImage?
     var topInset: CGFloat = 0
@@ -81,26 +79,27 @@ struct NowPlayingFullBleedArtwork: View {
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let artworkHeight = size.width * 4 / 3
+            let artworkSide = size.width
             ZStack(alignment: .topLeading) {
                 Color.black
                 if let image {
-                    // 锁屏壁纸的氛围虚化底
-                    Image(platformImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(width: size.width, height: size.height)
-                        .scaleEffect(1.12)
-                        .blur(radius: 24)
-                    Color.black.opacity(0.16)
-                    // 锁屏前景：3:4 裁切后的清晰封面
+                    // 整屏虚化氛围底：没有封面的区域全部用同一张封面虚化填满
                     Image(platformImage: image)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fill)
-                        .frame(width: size.width, height: artworkHeight)
+                        .frame(width: size.width, height: size.height)
+                        .scaleEffect(1.18)
+                        .blur(radius: 32)
+                    Color.black.opacity(0.16)
+                    // 锁屏同款清晰封面：完整 1:1 方形，满宽展示不裁左右
+                    Image(platformImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: artworkSide, height: artworkSide)
                         .clipped()
-                        .position(x: size.width / 2, y: topInset + artworkHeight / 2)
+                        .position(x: size.width / 2, y: topInset + artworkSide / 2)
                 } else {
                     Image(systemName: "music.note")
                         .font(.system(size: 64, weight: .light))
