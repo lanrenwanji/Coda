@@ -1,18 +1,20 @@
 #if os(iOS)
 import AVFoundation
 import CoreImage
+import CoreVideo
 import CryptoKit
 import Foundation
 import UIKit
 
-/// 二改 beta43：iOS 26+ 锁屏全屏动态封面的统一重编码器。
+/// 二改 beta46：iOS 26+ 锁屏全屏动态封面的统一重编码器。
 ///
 /// 参考公开版 Coda 的 LockScreenArtworkVideoEncoder：
 /// - 输出固定 1440×1920（严格 3:4）、H.264、无音频轨、BT.709 的 mp4；
-/// - 平台/Apple Music 下载到的动态封面先在这里重新编码，避免原视频的
-///   编码档位、音频轨、分辨率或容器差异导致系统拒绝播放；
+/// - 使用 iOS 26 新的 AVAssetWriterInputDataReceiver 写入像素缓冲，
+///   不再使用在 iOS 27 上会抛异常的 AVAssetWriterInputPixelBufferAdaptor；
 /// - 拿不到动态封面时用静态封面生成 3 秒缓慢推近的保底动效，锁屏仍有动作；
 /// - 缓存文件按来源与曲目做 SHA256 命名，重复打开同一首歌直接命中。
+@available(iOS 26.0, *)
 actor LockScreenMotionVideoStore {
     static let shared = LockScreenMotionVideoStore()
 
@@ -20,7 +22,7 @@ actor LockScreenMotionVideoStore {
     private var inflight: [String: Task<URL?, Never>] = [:]
 
     func video(sourceVideo: URL?, coverImage: UIImage?, trackID: Int) async -> URL? {
-        let directory = CodaPaths.motionCovers.appendingPathComponent("lockscreen-v2", isDirectory: true)
+        let directory = CodaPaths.motionCovers.appendingPathComponent("lockscreen-v3", isDirectory: true)
         let identity = Self.identity(sourceVideo: sourceVideo, trackID: trackID)
         let fileName = "lockscreen-\(identity).mp4"
         let destination = directory.appendingPathComponent(fileName)
@@ -66,7 +68,7 @@ actor LockScreenMotionVideoStore {
     }
 
     private nonisolated static func identity(sourceVideo: URL?, trackID: Int) -> String {
-        var payload = "lyra.lockscreen.v2|1440x1920|h264|track=\(trackID)"
+        var payload = "lyra.lockscreen.v3|1440x1920|h264|track=\(trackID)"
         if let sourceVideo {
             let values = try? sourceVideo.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             let size = values?.fileSize ?? 0
@@ -125,7 +127,7 @@ actor LockScreenMotionVideoStore {
         guard reader.canAdd(output) else { return nil }
         reader.add(output)
 
-        guard let (writer, input, adaptor) = makeWriter(
+        guard let (writer, input) = makeWriter(
             destination: destination,
             target: target,
             fps: outputFPS
@@ -143,10 +145,16 @@ actor LockScreenMotionVideoStore {
             RunLog.warning(.playback, "锁屏动态封面读取失败，改用保底动效：\(RunLog.describe(reader.error ?? URLError(.unknown)))")
             return nil
         }
-        guard writer.startWriting() else { return nil }
+        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
+        do {
+            try writer.start()
+        } catch {
+            RunLog.warning(.playback, "锁屏动态封面写入器启动失败，改用保底动效：\(RunLog.describe(error))")
+            return nil
+        }
         writer.startSession(atSourceTime: .zero)
 
-        let context = CIContext(options: [.useSoftwareRenderer: false])
+        let context = CIContext(options: [.cacheIntermediates: false])
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let bounds = CGRect(origin: .zero, size: target)
         var appended = 0
@@ -158,12 +166,14 @@ actor LockScreenMotionVideoStore {
             if (scanned - 1) % stride != 0 { continue }
             guard let imageBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
             let frame = aspectFill(CIImage(cvPixelBuffer: imageBuffer), to: bounds)
-            guard let pixelBuffer = makePixelBuffer(from: adaptor) else { break }
+            guard let pixelBuffer = makePixelBuffer(target: target) else { break }
             context.render(frame, to: pixelBuffer, bounds: bounds, colorSpace: colorSpace)
             let time = CMTime(value: CMTimeValue(appended), timescale: outputFPS)
-            if adaptor.append(pixelBuffer, withPresentationTime: time) {
+            do {
+                try await receiver.append(CVReadOnlyPixelBuffer(unsafeBuffer: pixelBuffer), with: time)
                 appended += 1
-            } else {
+            } catch {
+                RunLog.warning(.playback, "锁屏动态封面写入帧失败（第 \(appended + 1) 帧）：\(RunLog.describe(error))")
                 break
             }
         }
@@ -172,8 +182,8 @@ actor LockScreenMotionVideoStore {
             RunLog.warning(.playback, "锁屏动态封面重编码失败（帧数 \(appended)），改用保底动效")
             return nil
         }
-        input.markAsFinished()
-        await finish(writer)
+        receiver.finish()
+        await writer.finishWriting()
         guard writer.status == .completed, await isValidVideo(temporary) else {
             RunLog.warning(.playback, "锁屏动态封面重编码输出无效，改用保底动效")
             return nil
@@ -204,7 +214,7 @@ actor LockScreenMotionVideoStore {
         }
         let fps: Int32 = 12
         let frameCount = 36
-        guard let (writer, input, adaptor) = makeWriter(destination: destination, target: target, fps: fps) else { return nil }
+        guard let (writer, input) = makeWriter(destination: destination, target: target, fps: fps) else { return nil }
         let temporary = writer.outputURL
         defer {
             if writer.status != .completed {
@@ -212,10 +222,16 @@ actor LockScreenMotionVideoStore {
                 try? FileManager.default.removeItem(at: temporary)
             }
         }
-        guard writer.startWriting() else { return nil }
+        let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
+        do {
+            try writer.start()
+        } catch {
+            RunLog.warning(.playback, "锁屏保底动效写入器启动失败：\(RunLog.describe(error))")
+            return nil
+        }
         writer.startSession(atSourceTime: .zero)
 
-        let context = CIContext(options: [.useSoftwareRenderer: false])
+        let context = CIContext(options: [.cacheIntermediates: false])
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let base = CIImage(cgImage: cgImage)
         let bounds = CGRect(origin: .zero, size: target)
@@ -226,12 +242,6 @@ actor LockScreenMotionVideoStore {
                 try? FileManager.default.removeItem(at: temporary)
                 return nil
             }
-            var waits = 0
-            while !input.isReadyForMoreMediaData, writer.status == .writing, waits < 400 {
-                try? await Task.sleep(nanoseconds: 5_000_000)
-                waits += 1
-            }
-            guard writer.status == .writing, let pixelBuffer = makePixelBuffer(from: adaptor) else { break }
             let progress = CGFloat(frame) / CGFloat(max(frameCount - 1, 1))
             let zoom: CGFloat = 1.0 + 0.07 * progress
             let dx = CGFloat(sin(Double(progress) * Double.pi * 2)) * 5.0
@@ -241,17 +251,20 @@ actor LockScreenMotionVideoStore {
                 .transformed(by: CGAffineTransform(scaleX: zoom, y: zoom))
                 .transformed(by: CGAffineTransform(translationX: target.width / 2 + dx, y: target.height / 2 + dy))
                 .cropped(to: bounds)
+            guard let pixelBuffer = makePixelBuffer(target: target) else { break }
             context.render(frameImage, to: pixelBuffer, bounds: bounds, colorSpace: colorSpace)
             let time = CMTime(value: CMTimeValue(frame), timescale: fps)
-            if adaptor.append(pixelBuffer, withPresentationTime: time) {
+            do {
+                try await receiver.append(CVReadOnlyPixelBuffer(unsafeBuffer: pixelBuffer), with: time)
                 appended += 1
-            } else {
+            } catch {
+                RunLog.warning(.playback, "锁屏保底动效写入帧失败（第 \(frame + 1) 帧）：\(RunLog.describe(error))")
                 break
             }
         }
         guard appended >= 2, writer.status == .writing else { return nil }
-        input.markAsFinished()
-        await finish(writer)
+        receiver.finish()
+        await writer.finishWriting()
         guard writer.status == .completed, await isValidVideo(temporary) else {
             try? FileManager.default.removeItem(at: temporary)
             return nil
@@ -271,7 +284,7 @@ actor LockScreenMotionVideoStore {
         destination: URL,
         target: CGSize,
         fps: Int32
-    ) -> (AVAssetWriter, AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor)? {
+    ) -> (AVAssetWriter, AVAssetWriterInput)? {
         let temporary = destination.deletingLastPathComponent()
             .appendingPathComponent(UUID().uuidString + ".tmp.mp4")
         try? FileManager.default.removeItem(at: temporary)
@@ -293,25 +306,22 @@ actor LockScreenMotionVideoStore {
         ]
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         input.expectsMediaDataInRealTime = false
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-            assetWriterInput: input,
-            sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: Int(target.width),
-                kCVPixelBufferHeightKey as String: Int(target.height),
-            ]
-        )
         guard writer.canAdd(input) else { return nil }
         writer.add(input)
-        return (writer, input, adaptor)
+        return (writer, input)
     }
 
-    private nonisolated static func makePixelBuffer(
-        from adaptor: AVAssetWriterInputPixelBufferAdaptor
-    ) -> CVPixelBuffer? {
-        guard let pool = adaptor.pixelBufferPool else { return nil }
+    private nonisolated static func makePixelBuffer(target: CGSize) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
-        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess else { return nil }
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            Int(target.width),
+            Int(target.height),
+            kCVPixelFormatType_32BGRA,
+            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary,
+            &buffer
+        )
+        guard status == kCVReturnSuccess else { return nil }
         return buffer
     }
 
@@ -330,12 +340,6 @@ actor LockScreenMotionVideoStore {
         )
         let cropped = scaled.cropped(to: crop)
         return cropped.transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
-    }
-
-    private nonisolated static func finish(_ writer: AVAssetWriter) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            writer.finishWriting { continuation.resume() }
-        }
     }
 }
 #endif

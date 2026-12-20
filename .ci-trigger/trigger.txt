@@ -1,1 +1,1 @@
-2026-12-20 beta45 guest-mode-plugin-recovery
+2026-12-20 beta46 fix-lockscreen-append-crash
