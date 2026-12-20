@@ -99,7 +99,7 @@ enum NetEaseDynamicCover {
             input.withUnsafeBytes { inBytes in
                 keyData.withUnsafeBytes { keyBytes in
                     CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES),
-                            CCOption(kCCOptionECBMode | kCCOptionPKCS7Padding),
+                            CCOptions(kCCOptionECBMode | kCCOptionPKCS7Padding),
                             keyBytes.baseAddress, kCCKeySizeAES128, nil,
                             inBytes.baseAddress, input.count,
                             outBytes.baseAddress, output.count, &outputLength)
