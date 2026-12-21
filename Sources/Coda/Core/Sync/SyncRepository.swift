@@ -64,32 +64,67 @@ actor SyncRepository {
         }
     }
 
-    func restore(bookmark: Data, connectionID: UUID) throws -> Data {
+    func restore(bookmark: Data, fallbackPath: String? = nil, connectionID: UUID) throws -> Data {
         disconnect()
+        var failures: [String] = []
+        if let resolved = resolveBookmark(bookmark) {
+            do {
+                return try restore(resolved: resolved, connectionID: connectionID)
+            } catch {
+                failures.append("bookmark: \(RunLog.describe(error))")
+            }
+        } else {
+            failures.append("bookmark resolution failed")
+        }
+        // 旧版用 .minimalBookmark 保存的书签可能无法在重启后解析；如果
+        // 之前记住了目录路径，尝试直接恢复该目录，并在成功后写入新的标准书签。
+        if let fallbackPath, !fallbackPath.isEmpty {
+            let fallback = URL(fileURLWithPath: fallbackPath, isDirectory: true)
+            do {
+                return try restore(resolved: fallback, connectionID: connectionID)
+            } catch {
+                failures.append("path: \(RunLog.describe(error))")
+            }
+        }
+        disconnect()
+        RunLog.error(.sync, "恢复同步文件夹失败：\(failures.joined(separator: "；"))")
+        throw SyncError.unavailable
+    }
+
+    private func resolveBookmark(_ bookmark: Data) -> URL? {
         var stale = false
         #if os(macOS)
         let options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]
         #else
-        let options: URL.BookmarkResolutionOptions = .withoutUI
+        let options: URL.BookmarkResolutionOptions = [.withoutUI]
         #endif
-        let url: URL
         do {
-            url = try URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil,
-                          bookmarkDataIsStale: &stale)
+            let url = try URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil,
+                              bookmarkDataIsStale: &stale)
+            RunLog.info(.sync, "同步文件夹书签已解析：\(url.lastPathComponent)，过期=\(stale)")
+            return url
         } catch {
             let failure = error as NSError
             log.error("Could not restore directory authorization: \(failure.domain, privacy: .public) (\(failure.code)): \(failure.localizedDescription, privacy: .public)")
-            throw SyncError.unavailable
+            RunLog.error(.sync, "同步文件夹书签解析失败：\(failure.domain) (\(failure.code)) \(failure.localizedDescription)")
+            return nil
         }
-        // A deleted authorized folder requires a new grant. Do not recreate it
-        // through an old bookmark or publish into a location the user removed.
-        if url.startAccessingSecurityScopedResource() { scopedURL = url }
+    }
+
+    private func restore(resolved url: URL, connectionID: UUID) throws -> Data {
+        // iOS 上从书签恢复的 URL 已带安全范围，startAccessing 返回 false 并不
+        // 代表没有权限（iOS 仍允许访问）；不要因此提前失败。
+        let scopeStarted = url.startAccessingSecurityScopedResource()
+        if scopeStarted { scopedURL = url }
         do {
+            // A deleted authorized folder requires a new grant. Do not recreate it
+            // through an old bookmark or publish into a location the user removed.
             try checkDirectory(url)
             let root = repositoryRoot(in: url)
             return try connectAuthorizedDirectory(root, bookmarkSource: url, connectionID: connectionID)
         } catch {
-            disconnect()
+            if scopeStarted { url.stopAccessingSecurityScopedResource() }
+            if scopedURL == url { scopedURL = nil }
             throw error
         }
     }
@@ -110,7 +145,10 @@ actor SyncRepository {
             #if os(macOS)
             bookmark = try bookmarkSource.bookmarkData(options: .withSecurityScope)
             #else
-            bookmark = try bookmarkSource.bookmarkData(options: .minimalBookmark)
+            // 二改 beta66：iOS 使用默认书签（空选项），不要用 .minimalBookmark。
+            // 系统文档与 DTS 均说明 iOS 书签本身就带安全范围；minimal 书签信息
+            // 不足，重启后可能解析失败或失去目录访问权限。
+            bookmark = try bookmarkSource.bookmarkData(options: [])
             #endif
         } catch {
             let failure = error as NSError
@@ -321,6 +359,7 @@ actor SyncRepository {
 
     /// The connected folder's name, shown in settings.
     var directoryName: String? { directory?.lastPathComponent }
+    var directoryPath: String? { directory?.path }
 
     func write<Payload: Codable>(_ record: SyncRecord<Payload>, domain: Domain, connectionID: UUID) throws {
         let directory = try connectedDirectory(connectionID: connectionID)
@@ -378,17 +417,25 @@ actor SyncRepository {
     }
 
     private func checkDirectory(_ url: URL) throws {
+        var failureDescription = ""
         do {
             var currentURL = url
             currentURL.removeAllCachedResourceValues()
-            guard try currentURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
-                throw SyncError.unavailable
-            }
+            if try currentURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true { return }
+            failureDescription = "not a directory"
         } catch {
             let failure = error as NSError
-            log.error("Sync directory is unavailable: \(failure.domain, privacy: .public) (\(failure.code)): \(failure.localizedDescription, privacy: .public)")
-            throw SyncError.unavailable
+            failureDescription = "\(failure.domain) (\(failure.code)): \(failure.localizedDescription)"
+            log.error("Sync directory check failed: \(failure.domain, privacy: .public) (\(failure.code)): \(failure.localizedDescription, privacy: .public)")
         }
+        // File Provider 目录在刚启动时偶发 resourceValues 暂时失败；
+        // fileExists 能直接确认目录已经存在时允许继续，真正的读写仍会受系统校验。
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+            return
+        }
+        RunLog.error(.sync, "同步目录检查失败：\(url.lastPathComponent) \(failureDescription)")
+        throw SyncError.unavailable
     }
 
     private func validateRepository(at directory: URL) throws {

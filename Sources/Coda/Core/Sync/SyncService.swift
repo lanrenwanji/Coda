@@ -63,6 +63,7 @@ final class SyncService: ObservableObject {
     private enum Keys {
         static let enabled = "sync.enabled"
         static let bookmark = "sync.directoryBookmark"
+        static let directoryPath = "sync.directoryPath"
         static let identity = "sync.iCloudIdentity"
         static let lastSynced = "sync.lastSyncedAt"
         static let includesAccounts = "sync.includesAccounts"
@@ -180,9 +181,34 @@ final class SyncService: ObservableObject {
             guard connectionID == activeConnectionID else { throw CancellationError() }
             revisionClock = SyncRevisionClock(defaults: defaults, deviceID: identity, deviceName: deviceName)
             if let bookmark = defaults.data(forKey: Keys.bookmark) {
-                let refreshed = try await repository.restore(bookmark: bookmark, connectionID: activeConnectionID)
+                let fallbackPath = defaults.string(forKey: Keys.directoryPath)
+                var restoredBookmark: Data?
+                var lastError: Error?
+                for attempt in 0..<3 {
+                    do {
+                        restoredBookmark = try await repository.restore(
+                            bookmark: bookmark, fallbackPath: fallbackPath,
+                            connectionID: activeConnectionID)
+                        break
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        guard connectionID == activeConnectionID else { throw CancellationError() }
+                        lastError = error
+                        guard case SyncError.unavailable = error, attempt < 2 else { throw error }
+                        // iCloud Drive 的文件提供者在冷启动瞬间可能还没就绪，
+                        // 目录暂时不可用时稍等后自动重试，而不是直接报错。
+                        try? await Task.sleep(for: .milliseconds(attempt == 0 ? 400 : 900))
+                        guard connectionID == activeConnectionID else { throw CancellationError() }
+                    }
+                }
+                guard let refreshed = restoredBookmark else { throw lastError ?? SyncError.unavailable }
                 guard connectionID == activeConnectionID else { throw CancellationError() }
                 defaults.set(refreshed, forKey: Keys.bookmark)
+                if let path = await repository.directoryPath {
+                    defaults.set(path, forKey: Keys.directoryPath)
+                }
+                guard connectionID == activeConnectionID else { throw CancellationError() }
             } else {
                 // Sideloaded builds carry no iCloud entitlement, so the user picks a folder.
                 return false
@@ -216,6 +242,10 @@ final class SyncService: ObservableObject {
             handedOffScope = true
             guard connectionID == activeConnectionID else { return }
             defaults.set(bookmark, forKey: Keys.bookmark)
+            if let path = await repository.directoryPath {
+                defaults.set(path, forKey: Keys.directoryPath)
+            }
+            guard connectionID == activeConnectionID else { return }
             try await activateConnection(activeConnectionID)
         } catch {
             guard connectionID == activeConnectionID else { return }
@@ -286,6 +316,13 @@ final class SyncService: ObservableObject {
     func setForeground(_ active: Bool) async {
         foreground = active
         updatePeriodicRefreshTask(isPlaying: PlayerService.shared.isPlaying)
+        if active, enabled, !connected, started, defaults.data(forKey: Keys.bookmark) != nil {
+            // 每次回到前台/启动后如果同步目录尚未恢复，自动用已保存的目录书签
+            // 重新连接并同步，无需手动点「重新连接」。
+            do { _ = try await enable() } catch is CancellationError { return } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
         guard enabled, connected else { return }
         await synchronizeNow()
     }
@@ -613,6 +650,7 @@ final class SyncService: ObservableObject {
             if let current = FileManager.default.ubiquityIdentityToken, previous.isEqual(current) { return false }
             guard await disable() else { return false }
             defaults.removeObject(forKey: Keys.bookmark)
+            defaults.removeObject(forKey: Keys.directoryPath)
             defaults.removeObject(forKey: Keys.identity)
             errorMessage = SyncError.identityChanged.localizedDescription
             return true
