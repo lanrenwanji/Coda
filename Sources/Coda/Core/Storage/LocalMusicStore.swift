@@ -67,6 +67,8 @@ final class LocalMusicStore: ObservableObject {
         let durationMS: Int
         let sourceSize: Int64
         let sourceModified: TimeInterval
+        /// 二改 beta64：元数据/内嵌歌词解析版本；旧版本入库的歌曲会自动重新解析一次。
+        let metadataVersion: Int?
     }
 
     private struct Manifest: Codable {
@@ -80,7 +82,11 @@ final class LocalMusicStore: ObservableObject {
         let album: String
         let durationMS: Int
         let artworkData: Data?
+        let lyricsText: String?
     }
+
+    /// 二改 beta64：当前元数据解析版本（2 = 原生 FLAC 标签/封面/内嵌歌词）。
+    private static let currentMetadataVersion = 2
 
     private struct ScanResult: Sendable {
         let folders: [StoredFolder]
@@ -510,6 +516,7 @@ final class LocalMusicStore: ObservableObject {
                 if let old = existingByPath[relative],
                    old.sourceSize == sourceSize,
                    abs(old.sourceModified - sourceModified) < 0.001,
+                   old.metadataVersion == currentMetadataVersion,
                    fm.fileExists(atPath: filesDirectory.appendingPathComponent(old.storedFileName).path) {
                     kept.append(old)
                     continue
@@ -553,6 +560,10 @@ final class LocalMusicStore: ObservableObject {
                     for: fileURL,
                     trackID: id,
                     lyricsDirectory: lyricsDirectory
+                ) ?? writeEmbeddedLyrics(
+                    metadata.lyricsText,
+                    trackID: id,
+                    lyricsDirectory: lyricsDirectory
                 )
 
                 kept.append(StoredTrack(
@@ -567,7 +578,8 @@ final class LocalMusicStore: ObservableObject {
                     album: metadata.album,
                     durationMS: metadata.durationMS,
                     sourceSize: sourceSize,
-                    sourceModified: sourceModified
+                    sourceModified: sourceModified,
+                    metadataVersion: currentMetadataVersion
                 ))
             }
 
@@ -652,6 +664,194 @@ final class LocalMusicStore: ObservableObject {
         return nil
     }
 
+    private nonisolated static func writeEmbeddedLyrics(
+        _ text: String?,
+        trackID: Int,
+        lyricsDirectory: URL
+    ) -> String? {
+        guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let normalized = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let name = "\(abs(trackID)).lrc"
+        do {
+            try normalized.write(to: lyricsDirectory.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            return name
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - Native FLAC metadata (beta64)
+
+    private struct FlacMetadata: Sendable {
+        let title: String?
+        let artist: String?
+        let album: String?
+        let lyrics: String?
+        let artworkData: Data?
+    }
+
+    private nonisolated static func readUInt32LE(_ data: Data, _ offset: Int) -> UInt32? {
+        guard offset >= 0, offset + 4 <= data.count else { return nil }
+        return UInt32(data[offset])
+            | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16)
+            | (UInt32(data[offset + 3]) << 24)
+    }
+
+    private nonisolated static func readUInt32BE(_ data: Data, _ offset: Int) -> UInt32? {
+        guard offset >= 0, offset + 4 <= data.count else { return nil }
+        return (UInt32(data[offset]) << 24)
+            | (UInt32(data[offset + 1]) << 16)
+            | (UInt32(data[offset + 2]) << 8)
+            | UInt32(data[offset + 3])
+    }
+
+    private nonisolated static func readExactly(_ handle: FileHandle, _ count: Int) -> Data? {
+        guard count >= 0 else { return nil }
+        var result = Data()
+        while result.count < count {
+            guard let chunk = try? handle.read(upToCount: count - result.count), !chunk.isEmpty else { return nil }
+            result.append(chunk)
+        }
+        return result
+    }
+
+    private nonisolated static func parseVorbisComments(_ data: Data) -> [String: [String]] {
+        var result: [String: [String]] = [:]
+        var pos = 0
+        guard let vendorLength = readUInt32LE(data, pos) else { return result }
+        pos += 4
+        guard pos + Int(vendorLength) <= data.count else { return result }
+        pos += Int(vendorLength)
+        guard let count = readUInt32LE(data, pos) else { return result }
+        pos += 4
+        for _ in 0..<min(Int(count), 4096) {
+            guard let length = readUInt32LE(data, pos) else { break }
+            pos += 4
+            let len = Int(length)
+            guard len > 0, pos + len <= data.count else { break }
+            let raw = data.subdata(in: pos..<(pos + len))
+            pos += len
+            guard let line = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .isoLatin1),
+                  let eq = line.firstIndex(of: "=") else { continue }
+            let key = line[..<eq].uppercased()
+            let value = String(line[line.index(after: eq)...])
+            result[key, default: []].append(value)
+        }
+        return result
+    }
+
+    private nonisolated static func parseFlacPicture(_ data: Data) -> (type: Int, image: Data)? {
+        guard data.count >= 32, let pictureType = readUInt32BE(data, 0) else { return nil }
+        var pos = 4
+        guard let mimeLength = readUInt32BE(data, pos) else { return nil }
+        pos += 4
+        guard pos + Int(mimeLength) <= data.count else { return nil }
+        pos += Int(mimeLength)
+        guard let descLength = readUInt32BE(data, pos) else { return nil }
+        pos += 4
+        guard pos + Int(descLength) <= data.count else { return nil }
+        pos += Int(descLength)
+        guard pos + 16 + 4 <= data.count else { return nil }
+        pos += 16
+        guard let imageLength = readUInt32BE(data, pos) else { return nil }
+        pos += 4
+        let len = Int(imageLength)
+        guard len > 0, pos + len <= data.count else { return nil }
+        return (Int(pictureType), data.subdata(in: pos..<(pos + len)))
+    }
+
+    private nonisolated static func parseFLACMetadata(url: URL) -> FlacMetadata? {
+        guard url.pathExtension.lowercased() == "flac",
+              let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+
+        guard var magic = readExactly(handle, 4) else { return nil }
+        if magic.count == 4, magic.prefix(3) == Data("ID3".utf8) {
+            // 少数 FLAC 前面带 ID3v2 头，跳过后再找 fLaC。
+            guard let rest = readExactly(handle, 6) else { return nil }
+            magic.append(rest)
+            let size = (Int(magic[6] & 0x7f) << 21)
+                | (Int(magic[7] & 0x7f) << 14)
+                | (Int(magic[8] & 0x7f) << 7)
+                | Int(magic[9] & 0x7f)
+            handle.seek(toFileOffset: handle.offsetInFile + UInt64(size))
+            guard let next = readExactly(handle, 4) else { return nil }
+            magic = next
+        }
+        guard magic == Data([0x66, 0x4C, 0x61, 0x43]) else { return nil }
+
+        var comments: [String: [String]] = [:]
+        var bestPicture: (type: Int, image: Data)?
+        var bestScore = -1
+
+        while true {
+            guard let header = readExactly(handle, 4) else { break }
+            let isLast = (header[0] & 0x80) != 0
+            let type = Int(header[0] & 0x7f)
+            let length = (Int(header[1]) << 16) | (Int(header[2]) << 8) | Int(header[3])
+            if type == 4 {
+                if let block = readExactly(handle, length) {
+                    let parsed = parseVorbisComments(block)
+                    for (key, values) in parsed {
+                        comments[key, default: []].append(contentsOf: values)
+                    }
+                }
+            } else if type == 6 {
+                if let block = readExactly(handle, length), let picture = parseFlacPicture(block) {
+                    let score = picture.image.count + (picture.type == 3 ? 1_000_000_000 : 0)
+                    if score > bestScore {
+                        bestScore = score
+                        bestPicture = picture
+                    }
+                }
+            } else {
+                handle.seek(toFileOffset: handle.offsetInFile + UInt64(length))
+            }
+            if isLast { break }
+        }
+
+        func firstValue(_ keys: [String]) -> String? {
+            for key in keys {
+                if let value = comments[key]?.first(where: {
+                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }) {
+                    return value.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            return nil
+        }
+
+        var artworkData = bestPicture?.image
+        if artworkData == nil,
+           let base64 = comments["METADATA_BLOCK_PICTURE"]?.first,
+           let raw = Data(base64Encoded: base64),
+           let picture = parseFlacPicture(raw) {
+            artworkData = picture.image
+        }
+        let lyrics = firstValue(["LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS", "SYNCLYRICS", "LRC", "LYRIC"])
+        return FlacMetadata(
+            title: firstValue(["TITLE", "SONGTITLE"]),
+            artist: firstValue(["ARTIST", "ALBUMARTIST", "ALBUM ARTIST", "PERFORMER"]),
+            album: firstValue(["ALBUM"]),
+            lyrics: lyrics,
+            artworkData: artworkData
+        )
+    }
+
+    private nonisolated static func splitFileName(_ base: String) -> (artist: String, title: String)? {
+        let separators = [" - ", " – ", " — ", " ― ", " -", " –", "–", "—"]
+        for separator in separators {
+            guard let range = base.range(of: separator) else { continue }
+            let left = String(base[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            let right = String(base[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if !left.isEmpty, !right.isEmpty { return (left, right) }
+        }
+        return nil
+    }
+
     private nonisolated static func extractMetadata(
         url: URL,
         originalFileName: String
@@ -660,21 +860,23 @@ final class LocalMusicStore: ObservableObject {
         let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
         guard !audioTracks.isEmpty else { return nil }
 
-        var title = ""
-        var artist = ""
-        var album = ""
-        var artworkData: Data?
+        // 二改 beta64：FLAC 直接解析 Vorbis Comment 与 PICTURE 块，不依赖 AVFoundation 对 FLAC 标签的支持。
+        let flac = parseFLACMetadata(url: url)
+        var title = flac?.title ?? ""
+        var artist = flac?.artist ?? ""
+        var album = flac?.album ?? ""
+        var artworkData = flac?.artworkData
         for item in (try? await asset.load(.commonMetadata)) ?? [] {
             guard let key = item.commonKey else { continue }
             switch key {
             case .commonKeyTitle:
-                if let value = try? await item.load(.stringValue), !value.isEmpty { title = value }
+                if title.isEmpty, let value = try? await item.load(.stringValue), !value.isEmpty { title = value }
             case .commonKeyArtist:
-                if let value = try? await item.load(.stringValue), !value.isEmpty { artist = value }
+                if artist.isEmpty, let value = try? await item.load(.stringValue), !value.isEmpty { artist = value }
             case .commonKeyAlbumName:
-                if let value = try? await item.load(.stringValue), !value.isEmpty { album = value }
+                if album.isEmpty, let value = try? await item.load(.stringValue), !value.isEmpty { album = value }
             case .commonKeyArtwork:
-                if let value = try? await item.load(.dataValue), !value.isEmpty { artworkData = value }
+                if artworkData == nil, let value = try? await item.load(.dataValue), !value.isEmpty { artworkData = value }
             default:
                 break
             }
@@ -688,11 +890,9 @@ final class LocalMusicStore: ObservableObject {
 
         if title.isEmpty {
             let base = (originalFileName as NSString).deletingPathExtension
-            if let range = base.range(of: " - ") {
-                let left = String(base[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-                let right = String(base[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if !left.isEmpty { artist = left }
-                if !right.isEmpty { title = right }
+            if let split = splitFileName(base) {
+                if artist.isEmpty { artist = split.artist }
+                title = split.title
             }
             if title.isEmpty { title = base }
         }
@@ -704,7 +904,8 @@ final class LocalMusicStore: ObservableObject {
             artist: artist,
             album: album,
             durationMS: durationMS,
-            artworkData: artworkData
+            artworkData: artworkData,
+            lyricsText: flac?.lyrics
         )
     }
 }

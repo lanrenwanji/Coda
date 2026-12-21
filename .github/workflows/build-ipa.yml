@@ -59,7 +59,7 @@ jobs:
           if [ -z "$BETA_NUM" ]; then BETA_NUM=1; fi
           # 构建号从新版第一版（run 47）开始为 0，逐次递增。
           FIRST_BUILD_RUN=47
-          BUILD_NUM=$((GITHUB_RUN_NUMBER - FIRST_BUILD_RUN))
+          BUILD_NUM=20
           if [ "$BUILD_NUM" -lt 0 ]; then BUILD_NUM=65; fi
           test -n "$VERSION" || { echo "读不到 MARKETING_VERSION" >&2; exit 1; }
           if [[ "$VERSION" == 0.* ]]; then
@@ -120,13 +120,3 @@ jobs:
           name: ipa-${{ env.VERSION_SLUG }}-${{ env.BUILD_NUMBER }}
           path: dist/*.ipa
           retention-days: 30
-
-      - name: 发布到 Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TAG="v${VERSION_SLUG}-b${BUILD_NUMBER}"
-          gh release create "$TAG" dist/*.ipa \
-            --title "Lyra $VERSION_LABEL ($BUILD_NUMBER)" \
-            --notes "由 GitHub Actions 自动编译的未签名 IPA，需自行签名后安装。本版新增原生锁屏 / 灵动岛实时活动（全屏封面、动态封面、锁屏歌词、播放控制），以及底栏样式切换（原始版本 / 滚动收缩 / Safari 风格）。"

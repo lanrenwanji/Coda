@@ -271,6 +271,7 @@ private struct LockScreenContentCard: View {
 }
 
 /// CarPlay / 小尺寸实时活动（240x100 左右）。
+/// 二改 beta65：按系统实际给出的卡片高度自适应，避免内容超出卡片底边。
 private struct CarPlaySmallCard: View {
     let state: LyraActivityAttributes.ContentState
     private var texts: [String] { state.lyricTexts }
@@ -286,52 +287,62 @@ private struct CarPlaySmallCard: View {
         for (i, t) in times.enumerated() { if t <= state.elapsed + 0.05 { idx = i } else { break } }
         return max(0, min(idx, texts.count - 1))
     }
-    private func column(center: Int) -> some View {
-        VStack(spacing: 2) {
+    private func column(center: Int, lineHeight: CGFloat) -> some View {
+        VStack(spacing: 0) {
             ForEach(lyricLines) { line in
                 let active = line.id == center
                 Text(line.text)
-                    .font(.system(size: active ? 14 : 13, weight: active ? .bold : .semibold))
+                    .font(.system(size: min(14, max(11, lineHeight * 0.74)), weight: active ? .bold : .semibold))
                     .foregroundStyle(active ? Color.primary : Color.primary.opacity(0.34))
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .frame(maxWidth: .infinity).frame(height: 18)
+                    .lineLimit(1).minimumScaleFactor(0.65)
+                    .frame(maxWidth: .infinity).frame(height: lineHeight)
             }
         }
     }
     private var header: some View {
-        HStack(spacing: 6) {
-            LyraArtworkBox(base64: state.artworkBase64, size: 22)
-            Text(state.title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+        HStack(spacing: 5) {
+            LyraArtworkBox(base64: state.artworkBase64, size: 18)
+            Text(state.title).font(.system(size: 10, weight: .semibold)).lineLimit(1)
             Text("· " + state.subtitle).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 2)
-            LyraEqualizerBars(playing: state.isPlaying, phase: Int(state.wavePhase.rounded()), height: 11, levels: state.waveLevels)
+            LyraEqualizerBars(playing: state.isPlaying, phase: Int(state.wavePhase.rounded()), height: 10, levels: state.waveLevels)
         }
         .lineLimit(1).minimumScaleFactor(0.7)
     }
     var body: some View {
-        VStack(spacing: 3) {
-            header
-            if state.showLockLyrics ?? false {
-                if texts.isEmpty {
-                    Text("暂无歌词").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    let cur = localIndex
-                    let centerGlobal = state.lyricBase + cur
-                    let offset = 20.0 - CGFloat(cur) * 20.0
-                    ZStack(alignment: .top) {
-                        column(center: centerGlobal).offset(y: offset)
+        GeometryReader { proxy in
+            let verticalPadding: CGFloat = 4
+            let headerHeight: CGFloat = 18
+            let spacing: CGFloat = 2
+            let contentHeight = max(0, proxy.size.height - verticalPadding * 2 - headerHeight - spacing)
+            VStack(spacing: spacing) {
+                header.frame(height: headerHeight)
+                if state.showLockLyrics ?? false {
+                    if texts.isEmpty {
+                        Text("暂无歌词").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        let cur = localIndex
+                        let centerGlobal = state.lyricBase + cur
+                        let lineHeight = max(10, min(18, contentHeight / 3))
+                        let offset = lineHeight - CGFloat(cur) * lineHeight
+                        ZStack(alignment: .top) {
+                            column(center: centerGlobal, lineHeight: lineHeight).offset(y: offset)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .top)
+                        .frame(height: contentHeight, alignment: .top)
+                        .clipped()
+                        .animation(.easeOut(duration: 0.22), value: centerGlobal)
                     }
-                    .frame(maxWidth: .infinity, alignment: .top)
-                    .frame(height: 58, alignment: .top)
-                    .clipped()
-                    .animation(.easeOut(duration: 0.22), value: centerGlobal)
+                } else {
+                    LyraProgressRow(state: state)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else {
-                LyraProgressRow(state: state).frame(maxWidth: .infinity)
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, verticalPadding)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
         }
-        .padding(.horizontal, 9).padding(.vertical, 6)
     }
 }
 
