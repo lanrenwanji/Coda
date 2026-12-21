@@ -421,7 +421,9 @@ final class NowPlayingManager {
                                        staticPreview: staticPreview, squareImage: squareImage) != nil else {
                 return
             }
-            info[MPMediaItemPropertyArtwork] = squareImage.map { MPMediaItemArtwork(boundsSize: $0.size) { _ in $0 } } ?? info[MPMediaItemPropertyArtwork]
+            if let squareImage {
+                info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: squareImage.size) { _ in squareImage }
+            }
             info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
             publishNowPlayingInfo()
             MPNowPlayingInfoCenter.default().playbackState = playing ? .playing : .paused
