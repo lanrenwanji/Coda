@@ -43,13 +43,20 @@ actor SyncRepository {
 
     func connect(to selectedURL: URL, connectionID: UUID, scopeAlreadyStarted: Bool = false) throws -> Data {
         disconnect()
-        if scopeAlreadyStarted {
+        let scopeStarted = scopeAlreadyStarted || selectedURL.startAccessingSecurityScopedResource()
+        if scopeStarted {
             scopedURL = selectedURL
-        } else if selectedURL.startAccessingSecurityScopedResource() {
-            scopedURL = selectedURL
+        } else {
+            RunLog.warning(.sync, "同步目录未取得安全作用域，书签可能无法在重启后恢复：\(selectedURL.lastPathComponent)")
         }
+        RunLog.info(.sync, "连接同步目录：\(selectedURL.lastPathComponent)，已有作用域=\(scopeAlreadyStarted)，最终作用域=\(scopeStarted)")
         do {
             let root = repositoryRoot(in: selectedURL)
+            // 二改 beta67：占位文件必须在安全作用域有效期间清理，不能提前释放选择器授权。
+            let placeholder = root.appendingPathComponent(".lyra-folder-placeholder")
+            if FileManager.default.fileExists(atPath: placeholder.path) {
+                try? FileManager.default.removeItem(at: placeholder)
+            }
             // 在 iCloud Drive 等 File Provider 文件夹里，直接对尚不存在的子目录做
             // NSFileCoordinator 写入可能报错；先在已授权的父目录内创建目录，再
             // 由 validateRepository 协调写入 repository.json。
@@ -145,9 +152,10 @@ actor SyncRepository {
             #if os(macOS)
             bookmark = try bookmarkSource.bookmarkData(options: .withSecurityScope)
             #else
-            // 二改 beta66：iOS 使用默认书签（空选项），不要用 .minimalBookmark。
-            // 系统文档与 DTS 均说明 iOS 书签本身就带安全范围；minimal 书签信息
-            // 不足，重启后可能解析失败或失去目录访问权限。
+            // 二改 beta67：DTS 明确说明 iOS 上必须先在安全作用域有效时创建书签；
+            // 若作用域未成功取得，bookmarkData 不会报错，但重启解析会报 257。
+            let scoped = scopedURL != nil
+            RunLog.info(.sync, "保存同步目录书签：\(bookmarkSource.lastPathComponent)，作用域有效=\(scoped)")
             bookmark = try bookmarkSource.bookmarkData(options: [])
             #endif
         } catch {

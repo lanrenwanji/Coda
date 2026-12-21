@@ -90,7 +90,7 @@ final class FilePicker: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
             // Files 对空目录的移动兼容性不稳定，放一个隐藏占位文件，返回后立即删掉。
-            try Data("Lyra".utf8).write(to: staged.appendingPathComponent(Self.placeholderName))
+            try Data("Lyra".utf8).write(to: staged.appendingPathComponent(".lyra-folder-placeholder"))
         } catch {
             RunLog.warning(.storage, "创建导出目录失败：\(error.localizedDescription)")
             completion(.failure(error))
@@ -107,7 +107,6 @@ final class FilePicker: ObservableObject {
             self.pickerDelegate = nil
             self.cleanupExportTemp()
             if let urls, let directory = urls.first {
-                self.removePlaceholder(in: directory)
                 self.finish(.success([directory]))
             } else {
                 self.request = nil
@@ -119,18 +118,9 @@ final class FilePicker: ObservableObject {
         presenter.present(picker, animated: true)
     }
 
-    private static let placeholderName = ".lyra-folder-placeholder"
-
-    private func removePlaceholder(in directory: URL) {
-        let isDirectory = (try? directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-        RunLog.info(.storage, "目录保存返回：目录=\(isDirectory)，名称=\(directory.lastPathComponent)")
-        let started = directory.startAccessingSecurityScopedResource()
-        defer { if started { directory.stopAccessingSecurityScopedResource() } }
-        let placeholder = directory.appendingPathComponent(Self.placeholderName)
-        if FileManager.default.fileExists(atPath: placeholder.path) {
-            try? FileManager.default.removeItem(at: placeholder)
-        }
-    }
+    // 注意：不要在这里先对选择器返回的目录 start/stopAccessingSecurityScopedResource。
+    // 一旦释放安全作用域，调用方再次 start 会失败，随后保存出的书签在重启后解析时报
+    // NSCocoaErrorDomain 257。占位文件交给 SyncRepository 在作用域保持期间清理。
 
     private func cleanupExportTemp() {
         if let root = exportCleanupRoot {

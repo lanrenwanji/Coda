@@ -159,6 +159,9 @@ struct SyncSettingsSection: View {
             // 在 picker 回调里同步开启安全作用域，避免等待异步任务时
             // File Provider 的临时授权失效；随后由同步仓库接管并在断开时释放。
             let scopeStarted = directory.startAccessingSecurityScopedResource()
+            RunLog.info(.storage, "目录保存返回：名称=\(directory.lastPathComponent)，安全作用域=\(scopeStarted)")
+            // 在 picker 回调里同步开启安全作用域，避免等待异步任务时
+            // File Provider 的临时授权失效；随后由同步仓库接管并在断开时释放。
             Task { await sync.connect(to: directory, scopeStarted: scopeStarted) }
         case .failure(let error):
             if (error as? CocoaError)?.code != .userCancelled {
