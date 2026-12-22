@@ -99,34 +99,28 @@ actor SyncRepository {
     }
 
     private func resolveBookmark(_ bookmark: Data) -> URL? {
-        var stale = false
         #if os(macOS)
-        let options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]
+        let candidates: [URL.BookmarkResolutionOptions] = [[.withSecurityScope, .withoutUI]]
         #else
-        let options: URL.BookmarkResolutionOptions = [.withoutUI]
+        // iOS 上先按空选项解析（与创建时一致），失败再试 .withoutUI。
+        let candidates: [URL.BookmarkResolutionOptions] = [[], [.withoutUI]]
         #endif
         let prefix = bookmark.prefix(8).map { String(format: "%02x", $0) }.joined()
         RunLog.info(.sync, "同步书签待解析：\(bookmark.count) 字节，前缀=\(prefix)")
-        do {
-            let url = try URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil,
-                              bookmarkDataIsStale: &stale)
-            RunLog.info(.sync, "同步文件夹书签已解析：\(url.lastPathComponent)，过期=\(stale)")
-            return url
-        } catch {
-            let failure = error as NSError
-            log.error("Could not restore directory authorization: \(failure.domain, privacy: .public) (\(failure.code)): \(failure.localizedDescription, privacy: .public)")
-            RunLog.error(.sync, "同步文件夹书签解析失败（选项=\(options.rawValue)）：\(failure.domain) (\(failure.code)) \(failure.localizedDescription)")
-            #if !os(macOS)
-            // iOS 26/27 上部分系统版本对 .withoutUI 解析报 257，退回空选项再试一次。
-            var stale2 = false
-            if let url = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil,
-                                   bookmarkDataIsStale: &stale2) {
-                RunLog.info(.sync, "同步文件夹书签空选项解析成功：\(url.lastPathComponent)，过期=\(stale2)")
+        for option in candidates {
+            var stale = false
+            do {
+                let url = try URL(resolvingBookmarkData: bookmark, options: option, relativeTo: nil,
+                                  bookmarkDataIsStale: &stale)
+                RunLog.info(.sync, "同步文件夹书签已解析（选项=\(option.rawValue)）：\(url.lastPathComponent)，过期=\(stale)")
                 return url
+            } catch {
+                let failure = error as NSError
+                log.error("Could not restore directory authorization: \(failure.domain, privacy: .public) (\(failure.code)): \(failure.localizedDescription, privacy: .public)")
+                RunLog.error(.sync, "同步文件夹书签解析失败（选项=\(option.rawValue)）：\(failure.domain) (\(failure.code)) \(failure.localizedDescription)")
             }
-            #endif
-            return nil
         }
+        return nil
     }
 
     private func restore(resolved url: URL, connectionID: UUID) throws -> Data {
@@ -165,16 +159,43 @@ actor SyncRepository {
             #else
             // 二改 beta67：DTS 明确说明 iOS 上必须先在安全作用域有效时创建书签；
             // 若作用域未成功取得，bookmarkData 不会报错，但重启解析会报 257。
-            // 二改 beta68：按 Apple《Providing access to directories》官方示例，
-            // 在安全作用域有效期间用 .minimalBookmark 保存目录书签。
+            // 二改 beta69：beta68 日志显示 .minimalBookmark 生成的目录书签
+            // 同进程解析也失败（连 App 沙盒内目录都失败），说明 minimal 书签
+            // 没带上 iOS 的隐式安全范围。改回默认选项 []（让系统把安全范围
+            // 写进书签），并当场验证能否解析；失败则退回 minimal 再试一次。
             let scoped = scopedURL != nil
-            RunLog.info(.sync, "保存同步目录书签：\(bookmarkSource.lastPathComponent)，作用域有效=\(scoped)，选项=minimalBookmark")
-            bookmark = try bookmarkSource.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
-            let prefix = bookmark.prefix(8).map { String(format: "%02x", $0) }.joined()
-            var sameProcessStale = false
-            let sameProcessURL = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil,
+            RunLog.info(.sync, "保存同步目录书签：\(bookmarkSource.lastPathComponent)，作用域有效=\(scoped)")
+            var chosen: Data?
+            var fallback: Data?
+            for (name, options) in [("default", URL.BookmarkCreationOptions(rawValue: 0)), ("minimal", .minimalBookmark)] {
+                do {
+                    let data = try bookmarkSource.bookmarkData(options: options, includingResourceValuesForKeys: nil, relativeTo: nil)
+                    let prefix = data.prefix(8).map { String(format: "%02x", $0) }.joined()
+                    var sameProcessStale = false
+                    do {
+                        let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil,
                                           bookmarkDataIsStale: &sameProcessStale)
-            RunLog.info(.sync, "书签已生成：\(bookmark.count) 字节，前缀=\(prefix)，同进程解析=\(sameProcessURL != nil)，路径=\(sameProcessURL?.path ?? "nil")")
+                        RunLog.info(.sync, "书签已生成：选项=\(name)，\(data.count) 字节，前缀=\(prefix)，同进程解析=true，路径=\(url.path)，过期=\(sameProcessStale)")
+                        chosen = data
+                    } catch {
+                        let failure = error as NSError
+                        RunLog.error(.sync, "书签同进程解析失败：选项=\(name)，\(data.count) 字节，前缀=\(prefix)，\(failure.domain) (\(failure.code)) \(failure.localizedDescription)")
+                        if fallback == nil { fallback = data }
+                    }
+                } catch {
+                    let failure = error as NSError
+                    RunLog.error(.sync, "书签生成失败：选项=\(name)，\(failure.domain) (\(failure.code)) \(failure.localizedDescription)")
+                }
+                if chosen != nil { break }
+            }
+            if let chosen {
+                bookmark = chosen
+            } else if let fallback {
+                RunLog.warning(.sync, "目录书签均无法同进程解析，仍保存默认书签以便下次重试")
+                bookmark = fallback
+            } else {
+                throw SyncError.unavailable
+            }
             #endif
         } catch {
             let failure = error as NSError
