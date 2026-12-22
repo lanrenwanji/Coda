@@ -49,7 +49,7 @@ actor SyncRepository {
         } else {
             RunLog.warning(.sync, "同步目录未取得安全作用域，书签可能无法在重启后恢复：\(selectedURL.lastPathComponent)")
         }
-        RunLog.info(.sync, "连接同步目录：\(selectedURL.lastPathComponent)，已有作用域=\(scopeAlreadyStarted)，最终作用域=\(scopeStarted)")
+        RunLog.info(.sync, "连接同步目录：\(selectedURL.lastPathComponent)，path=\(selectedURL.path)，目录标记=\(selectedURL.hasDirectoryPath)，已有作用域=\(scopeAlreadyStarted)，最终作用域=\(scopeStarted)")
         do {
             let root = repositoryRoot(in: selectedURL)
             // 二改 beta67：占位文件必须在安全作用域有效期间清理，不能提前释放选择器授权。
@@ -105,6 +105,8 @@ actor SyncRepository {
         #else
         let options: URL.BookmarkResolutionOptions = [.withoutUI]
         #endif
+        let prefix = bookmark.prefix(8).map { String(format: "%02x", $0) }.joined()
+        RunLog.info(.sync, "同步书签待解析：\(bookmark.count) 字节，前缀=\(prefix)")
         do {
             let url = try URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil,
                               bookmarkDataIsStale: &stale)
@@ -113,7 +115,16 @@ actor SyncRepository {
         } catch {
             let failure = error as NSError
             log.error("Could not restore directory authorization: \(failure.domain, privacy: .public) (\(failure.code)): \(failure.localizedDescription, privacy: .public)")
-            RunLog.error(.sync, "同步文件夹书签解析失败：\(failure.domain) (\(failure.code)) \(failure.localizedDescription)")
+            RunLog.error(.sync, "同步文件夹书签解析失败（选项=\(options.rawValue)）：\(failure.domain) (\(failure.code)) \(failure.localizedDescription)")
+            #if !os(macOS)
+            // iOS 26/27 上部分系统版本对 .withoutUI 解析报 257，退回空选项再试一次。
+            var stale2 = false
+            if let url = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil,
+                                   bookmarkDataIsStale: &stale2) {
+                RunLog.info(.sync, "同步文件夹书签空选项解析成功：\(url.lastPathComponent)，过期=\(stale2)")
+                return url
+            }
+            #endif
             return nil
         }
     }
@@ -154,9 +165,16 @@ actor SyncRepository {
             #else
             // 二改 beta67：DTS 明确说明 iOS 上必须先在安全作用域有效时创建书签；
             // 若作用域未成功取得，bookmarkData 不会报错，但重启解析会报 257。
+            // 二改 beta68：按 Apple《Providing access to directories》官方示例，
+            // 在安全作用域有效期间用 .minimalBookmark 保存目录书签。
             let scoped = scopedURL != nil
-            RunLog.info(.sync, "保存同步目录书签：\(bookmarkSource.lastPathComponent)，作用域有效=\(scoped)")
-            bookmark = try bookmarkSource.bookmarkData(options: [])
+            RunLog.info(.sync, "保存同步目录书签：\(bookmarkSource.lastPathComponent)，作用域有效=\(scoped)，选项=minimalBookmark")
+            bookmark = try bookmarkSource.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+            let prefix = bookmark.prefix(8).map { String(format: "%02x", $0) }.joined()
+            var sameProcessStale = false
+            let sameProcessURL = try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil,
+                                          bookmarkDataIsStale: &sameProcessStale)
+            RunLog.info(.sync, "书签已生成：\(bookmark.count) 字节，前缀=\(prefix)，同进程解析=\(sameProcessURL != nil)，路径=\(sameProcessURL?.path ?? "nil")")
             #endif
         } catch {
             let failure = error as NSError

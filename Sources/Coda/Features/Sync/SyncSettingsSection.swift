@@ -158,10 +158,13 @@ struct SyncSettingsSection: View {
             connectionError = nil
             // 在 picker 回调里同步开启安全作用域，避免等待异步任务时
             // File Provider 的临时授权失效；随后由同步仓库接管并在断开时释放。
-            let scopeStarted = directory.startAccessingSecurityScopedResource()
+            // 二改 beta68：目录选择器已在 delegate 回调内开启并持有安全作用域，这里直接
+            // 接管，不要重复 start（重复 stop 次数不匹配会泄漏作用域）；没有开启成功时
+            // 再兜底尝试一次。
+            let scopeStarted = fileImporter.takeDirectoryScopeStarted()
+                || directory.startAccessingSecurityScopedResource()
             RunLog.info(.storage, "目录保存返回：名称=\(directory.lastPathComponent)，安全作用域=\(scopeStarted)")
-            // 在 picker 回调里同步开启安全作用域，避免等待异步任务时
-            // File Provider 的临时授权失效；随后由同步仓库接管并在断开时释放。
+            // 随后由同步仓库接管并在断开时释放。
             Task { await sync.connect(to: directory, scopeStarted: scopeStarted) }
         case .failure(let error):
             if (error as? CocoaError)?.code != .userCancelled {

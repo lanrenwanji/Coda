@@ -180,7 +180,7 @@ final class SyncService: ObservableObject {
             let identity = try await deviceIdentity()
             guard connectionID == activeConnectionID else { throw CancellationError() }
             revisionClock = SyncRevisionClock(defaults: defaults, deviceID: identity, deviceName: deviceName)
-            if let bookmark = defaults.data(forKey: Keys.bookmark) {
+            if let bookmark = loadStoredBookmark() {
                 let fallbackPath = defaults.string(forKey: Keys.directoryPath)
                 var restoredBookmark: Data?
                 var lastError: Error?
@@ -204,7 +204,7 @@ final class SyncService: ObservableObject {
                 }
                 guard let refreshed = restoredBookmark else { throw lastError ?? SyncError.unavailable }
                 guard connectionID == activeConnectionID else { throw CancellationError() }
-                defaults.set(refreshed, forKey: Keys.bookmark)
+                storeBookmark(refreshed)
                 if let path = await repository.directoryPath {
                     defaults.set(path, forKey: Keys.directoryPath)
                 }
@@ -241,7 +241,7 @@ final class SyncService: ObservableObject {
                                                         scopeAlreadyStarted: scopeStarted)
             handedOffScope = true
             guard connectionID == activeConnectionID else { return }
-            defaults.set(bookmark, forKey: Keys.bookmark)
+            storeBookmark(bookmark)
             if let path = await repository.directoryPath {
                 defaults.set(path, forKey: Keys.directoryPath)
             }
@@ -316,7 +316,7 @@ final class SyncService: ObservableObject {
     func setForeground(_ active: Bool) async {
         foreground = active
         updatePeriodicRefreshTask(isPlaying: PlayerService.shared.isPlaying)
-        if active, enabled, !connected, started, defaults.data(forKey: Keys.bookmark) != nil {
+        if active, enabled, !connected, started, loadStoredBookmark() != nil {
             // 每次回到前台/启动后如果同步目录尚未恢复，自动用已保存的目录书签
             // 重新连接并同步，无需手动点「重新连接」。
             do { _ = try await enable() } catch is CancellationError { return } catch {
@@ -634,6 +634,43 @@ final class SyncService: ObservableObject {
         }
     }
 
+    // MARK: - 同步目录书签持久化（beta68）
+    private func storedBookmarkFileURL() -> URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let dir = base.appendingPathComponent("CodaSync", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("DirectoryBookmark.data")
+    }
+
+    private func loadStoredBookmark() -> Data? {
+        if let url = storedBookmarkFileURL(),
+           let data = try? Data(contentsOf: url), !data.isEmpty {
+            return data
+        }
+        return defaults.data(forKey: Keys.bookmark)
+    }
+
+    private func storeBookmark(_ data: Data) {
+        defaults.set(data, forKey: Keys.bookmark)
+        defaults.synchronize()
+        if let url = storedBookmarkFileURL() {
+            do {
+                try data.write(to: url, options: .atomic)
+                RunLog.info(.sync, "同步书签已双写：\(data.count) 字节，文件=\(url.path)")
+            } catch {
+                RunLog.warning(.sync, "同步书签文件写入失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func removeStoredBookmarkFile() {
+        if let url = storedBookmarkFileURL() {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     @discardableResult
     private func disconnectChangedIdentity() async -> Bool {
         guard let saved = defaults.data(forKey: Keys.identity) else { return false }
@@ -650,6 +687,7 @@ final class SyncService: ObservableObject {
             if let current = FileManager.default.ubiquityIdentityToken, previous.isEqual(current) { return false }
             guard await disable() else { return false }
             defaults.removeObject(forKey: Keys.bookmark)
+            removeStoredBookmarkFile()
             defaults.removeObject(forKey: Keys.directoryPath)
             defaults.removeObject(forKey: Keys.identity)
             errorMessage = SyncError.identityChanged.localizedDescription

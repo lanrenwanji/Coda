@@ -34,6 +34,13 @@ final class FilePicker: ObservableObject {
     /// iOS 导出/移动目录选择器用完后要清理的临时根目录。
     #if os(iOS)
     private var exportCleanupRoot: URL?
+    /// 导出目录选择器返回时已在 delegate 回调内开启的安全作用域，交给调用方接管。
+    private var pendingDirectoryScopeStarted = false
+
+    func takeDirectoryScopeStarted() -> Bool {
+        defer { pendingDirectoryScopeStarted = false }
+        return pendingDirectoryScopeStarted
+    }
     #endif
 
     func present(_ allowedContentTypes: [UTType], asCopy: Bool = false, allowsMultipleSelection: Bool = false,
@@ -107,8 +114,15 @@ final class FilePicker: ObservableObject {
             self.pickerDelegate = nil
             self.cleanupExportTemp()
             if let urls, let directory = urls.first {
+                // 二改 beta68：必须在 delegate 回调内立刻开启安全作用域并一直持有；
+                // 等 400ms 延迟后再开启时，选择器返回的临时扩展可能已失效（start 仍可能
+                // 返回 true，但保存出的书签重启解析报 257）。
+                let started = directory.startAccessingSecurityScopedResource()
+                self.pendingDirectoryScopeStarted = started
+                RunLog.info(.storage, "目录回调立即开启安全作用域：\(started)，名称=\(directory.lastPathComponent)")
                 self.finish(.success([directory]))
             } else {
+                self.pendingDirectoryScopeStarted = false
                 self.request = nil
             }
         }
