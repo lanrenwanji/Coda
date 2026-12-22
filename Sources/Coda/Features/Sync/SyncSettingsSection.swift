@@ -61,7 +61,7 @@ struct SyncSettingsSection: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("请选择目标位置（例如 iCloud Drive 里的「歌曲」），点右上角「保存/存储」。Lyra 会把同步文件夹放到这里并取得目录授权；若提示已存在同名文件夹，选择合并即可。")
+            Text("请进入 iCloud Drive 中的「Lyra」（或歌曲）文件夹，勾选它后点右上角「打开」。若里面已有旧的 Lyra 子文件夹，勾选外层 Lyra 或里层装有 repository.json 的 Lyra 均可。")
         }
     }
 
@@ -134,18 +134,12 @@ struct SyncSettingsSection: View {
     }
 
     private func presentDirectoryPicker() {
-        // iOS 27 的打开模式选择器没有目录确认控件，改用保存/移动目录：
-        // 系统移动一个名为 Lyra 的临时目录到用户选择的位置，返回移动后的
-        // 目录 URL（带安全作用域），之后 SyncRepository 直接把它当作同步根。
-        #if os(iOS)
-        fileImporter.presentDirectoryDestination(named: CodaIdentity.syncDirectoryName) { result in
+        // 二改 beta70：改用「打开」文件夹选择器（多选模式显示勾选圆圈），
+        // 这样返回的是用户直接授权目录的安全作用域 URL，书签可跨启动解析。
+        // 导出/移动选择器返回的临时 URL 书签同进程解析都会报 257。
+        fileImporter.present([.folder], allowsMultipleSelection: true) { result in
             handleDirectoryResult(result)
         }
-        #else
-        fileImporter.present([.folder], allowsMultipleSelection: false) { result in
-            handleDirectoryResult(result)
-        }
-        #endif
     }
 
     private func handleDirectoryResult(_ result: Result<[URL], Error>) {

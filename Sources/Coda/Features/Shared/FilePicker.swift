@@ -155,7 +155,10 @@ final class FilePicker: ObservableObject {
             // iOS 27 上便捷初始化器会落进文件模式：文件夹行只有箭头、没有选择圆圈。
             picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes,
                                                     asCopy: false)
-            picker.allowsMultipleSelection = false
+            // 二改 beta70：iOS 27 单选文件夹模式只显示箭头、无法勾选目录；多选模式
+            // 会给文件夹行显示选择圆圈，用户勾选目录后点右上角「打开」即可返回
+            // 真正的打开模式安全作用域 URL（这种 URL 才能保存成跨启动书签）。
+            picker.allowsMultipleSelection = true
         } else {
             picker = UIDocumentPickerViewController(forOpeningContentTypes: request.allowedContentTypes,
                                                     asCopy: request.asCopy)
@@ -165,7 +168,16 @@ final class FilePicker: ObservableObject {
         let delegate = PickerDelegate { [weak self] urls in
             guard let self else { return }
             self.pickerDelegate = nil
-            if let urls { self.finish(.success(urls)) } else { self.request = nil }
+            if let urls {
+                // 二改 beta70：打开模式的目录授权也必须在 delegate 回调内立刻
+                // startAccessing 并一直持有，不能等 400ms 延迟回调后。
+                if request.picksFolder, let directory = urls.first {
+                    let started = directory.startAccessingSecurityScopedResource()
+                    self.pendingDirectoryScopeStarted = started
+                    RunLog.info(.storage, "目录回调立即开启安全作用域：\(started)，名称=\(directory.lastPathComponent)")
+                }
+                self.finish(.success(urls))
+            } else { self.request = nil }
         }
         pickerDelegate = delegate
         picker.delegate = delegate

@@ -142,11 +142,38 @@ actor SyncRepository {
     }
 
     private func repositoryRoot(in container: URL) -> URL {
+        let child = container.appendingPathComponent(CodaIdentity.syncDirectoryName, isDirectory: true)
         let containsRepository = FileManager.default.fileExists(
             atPath: container.appendingPathComponent("repository.json").path
         )
-        return containsRepository || container.lastPathComponent == CodaIdentity.syncDirectoryName
-            ? container : container.appendingPathComponent(CodaIdentity.syncDirectoryName, isDirectory: true)
+        let childHasRepository = FileManager.default.fileExists(
+            atPath: child.appendingPathComponent("repository.json").path
+        )
+        // 二改 beta70：兼容之前导出选择器产生的 外层/Lyra/Lyra 嵌套结构。
+        if containsRepository { return container }
+        if childHasRepository { return child }
+        return container.lastPathComponent == CodaIdentity.syncDirectoryName ? container : child
+    }
+
+    /// 二改 beta70：对照测试书签 API 在本机/本项目签名下能否解析，以及
+    /// 导出目录和普通文件书签是否有区别。
+    private func logBookmarkProbe(label: String, url: URL) {
+        do {
+            let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+            var stale = false
+            do {
+                let resolved = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil,
+                                       bookmarkDataIsStale: &stale)
+                RunLog.info(.sync, "书签探针[\(label)]：成功，\(data.count) 字节，路径=\(resolved.path)，过期=\(stale)")
+                resolved.stopAccessingSecurityScopedResource()
+            } catch {
+                let failure = error as NSError
+                RunLog.error(.sync, "书签探针[\(label)]：解析失败，\(data.count) 字节，\(failure.domain) (\(failure.code)) \(failure.localizedDescription)")
+            }
+        } catch {
+            let failure = error as NSError
+            RunLog.error(.sync, "书签探针[\(label)]：生成失败，\(failure.domain) (\(failure.code)) \(failure.localizedDescription)")
+        }
     }
 
     /// The caller owns directory authorization until failure or disconnect.
@@ -157,6 +184,16 @@ actor SyncRepository {
             #if os(macOS)
             bookmark = try bookmarkSource.bookmarkData(options: .withSecurityScope)
             #else
+            // 二改 beta70：先做对照探针：App 沙盒内普通文件书签 vs 所选目录内
+            // 文件书签，确认书签 API 本身是否可用。
+            if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let probe = docs.appendingPathComponent(".lyra-bookmark-probe")
+                try? Data("probe".utf8).write(to: probe)
+                logBookmarkProbe(label: "沙盒文件", url: probe)
+                try? FileManager.default.removeItem(at: probe)
+            }
+            logBookmarkProbe(label: "同步目录内文件", url: root.appendingPathComponent("repository.json"))
+            logBookmarkProbe(label: "所选目录", url: bookmarkSource)
             // 二改 beta67：DTS 明确说明 iOS 上必须先在安全作用域有效时创建书签；
             // 若作用域未成功取得，bookmarkData 不会报错，但重启解析会报 257。
             // 二改 beta69：beta68 日志显示 .minimalBookmark 生成的目录书签
