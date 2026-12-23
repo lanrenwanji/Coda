@@ -406,18 +406,39 @@ final class LocalMusicStore: ObservableObject {
         #if os(macOS)
         return try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         #else
-        return try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        // 二改 beta71：优先默认选项（携带系统隐式安全范围），失败再退回 minimal。
+        do {
+            return try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        } catch {
+            return try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
         #endif
     }
 
     private nonisolated static func resolveBookmark(_ data: Data) throws -> URL {
-        var stale = false
         #if os(macOS)
+        var stale = false
         return try URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
                        relativeTo: nil, bookmarkDataIsStale: &stale)
         #else
-        return try URL(resolvingBookmarkData: data, options: .withoutUI,
-                       relativeTo: nil, bookmarkDataIsStale: &stale)
+        // 二改 beta71：与同步目录一致，先试不隐式开启安全范围的解析方式。
+        let candidates: [URL.BookmarkResolutionOptions] = [
+            [.withoutImplicitStartAccessing],
+            [.withoutImplicitStartAccessing, .withoutUI],
+            [.withoutUI],
+            [],
+        ]
+        var lastError: Error = CocoaError(.fileReadNoPermission)
+        for options in candidates {
+            var stale = false
+            do {
+                return try URL(resolvingBookmarkData: data, options: options,
+                               relativeTo: nil, bookmarkDataIsStale: &stale)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
         #endif
     }
 

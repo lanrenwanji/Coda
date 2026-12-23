@@ -102,8 +102,15 @@ actor SyncRepository {
         #if os(macOS)
         let candidates: [URL.BookmarkResolutionOptions] = [[.withSecurityScope, .withoutUI]]
         #else
-        // iOS 上先按空选项解析（与创建时一致），失败再试 .withoutUI。
-        let candidates: [URL.BookmarkResolutionOptions] = [[], [.withoutUI]]
+        // 二改 beta71：先试 .withoutImplicitStartAccessing（解析时不隐式抢占安全范围，
+        // 由 restore() 自己 startAccessing），这是 Quinn 推荐的跨平台正确写法；
+        // 再依次退回空选项与 .withoutUI。beta68~70 日志里前两种都会直接抛 257。
+        let candidates: [URL.BookmarkResolutionOptions] = [
+            [.withoutImplicitStartAccessing],
+            [.withoutImplicitStartAccessing, .withoutUI],
+            [],
+            [.withoutUI],
+        ]
         #endif
         let prefix = bookmark.prefix(8).map { String(format: "%02x", $0) }.joined()
         RunLog.info(.sync, "同步书签待解析：\(bookmark.count) 字节，前缀=\(prefix)")

@@ -48,6 +48,8 @@ final class SyncService: ObservableObject {
     private var resumeRequestID = UUID()
     private var started = false
     private var foreground = true
+    /// 二改 beta71：限制前台自动恢复的尝试频率，避免每次切前台都刷三遍 257 日志。
+    private var lastRecoveryAttempt: Date = .distantPast
     private struct SyncRequest {
         var refreshDomains: Set<SyncRepository.Domain> = []
         var publicationDomains: Set<SyncRepository.Domain> = []
@@ -316,7 +318,9 @@ final class SyncService: ObservableObject {
     func setForeground(_ active: Bool) async {
         foreground = active
         updatePeriodicRefreshTask(isPlaying: PlayerService.shared.isPlaying)
-        if active, enabled, !connected, started, loadStoredBookmark() != nil {
+        if active, enabled, !connected, started, loadStoredBookmark() != nil,
+           Date().timeIntervalSince(lastRecoveryAttempt) > 10 {
+            lastRecoveryAttempt = Date()
             // 每次回到前台/启动后如果同步目录尚未恢复，自动用已保存的目录书签
             // 重新连接并同步，无需手动点「重新连接」。
             do { _ = try await enable() } catch is CancellationError { return } catch {

@@ -15,6 +15,8 @@ struct LocalMusicView: View {
     @State private var sort: MusicLibrarySort = .original
     @State private var confirmingRemove: LocalMusicStore.FolderSummary?
     @State private var showingFolderHelp = false
+    /// 二改 beta71：进入本地歌曲页时是否自动同步文件夹（默认开启）。
+    @AppStorage("localMusicAutoSyncOnOpen") private var autoSyncOnOpen = true
 
     var body: some View {
         let displayed = trackLayout.usesPanel ? sort.tracks(store.tracks, matching: filter) : store.tracks
@@ -67,6 +69,9 @@ struct LocalMusicView: View {
                         Label("重新同步", systemImage: "arrow.clockwise")
                     }
                     .disabled(store.folders.isEmpty || store.isSyncing)
+                    Toggle(isOn: $autoSyncOnOpen) {
+                        Label("进入本页自动同步", systemImage: "arrow.triangle.2.circlepath")
+                    }
                     if !store.folders.isEmpty {
                         Divider()
                         ForEach(store.folders) { folder in
@@ -91,9 +96,13 @@ struct LocalMusicView: View {
             }
         }
         .filePickerHost(filePicker)
-        .task { await store.syncIfNeeded() }
+        .task {
+            // 二改 beta71：进入本页（含从后台返回后重建页面）时按设置自动同步；
+            // 关闭时退回 60 秒节流的 syncIfNeeded。
+            if autoSyncOnOpen { await store.syncAll() } else { await store.syncIfNeeded() }
+        }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { Task { await store.syncAll() } }
+            if phase == .active, autoSyncOnOpen { Task { await store.syncAll() } }
         }
         .alert("自动同步文件夹", isPresented: $showingFolderHelp) {
             #if os(iOS)
