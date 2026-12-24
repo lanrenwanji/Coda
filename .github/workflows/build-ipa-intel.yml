@@ -1,0 +1,123 @@
+name: 构建未签名 IPA (intel)
+
+# 二改版的出包流水线：在 GitHub 的 macOS 机器上编译，产出可直接自签安装的未签名
+# .ipa，并挂到 Release 里方便下载。上游的 release.yml 依赖签名证书、公证凭据和
+# 上游仓库身份校验，在 fork 里跑不通，所以单独放在这里。
+#
+# 只保留手动触发：macOS 队列里 push 触发的任务很容易排十几分钟后被取消，
+# 手动 Run workflow 反而能很快拿到机器。
+#
+# 镜像用 macos-15：同一个镜像里带了 Xcode 26.3（默认仍是 16.4，必须显式指定），
+# 而 macos-26 在这台账号上长期排不到机器。
+#
+# 分支约定：本工作流只存在于二改分支 lyra 上；main 是上游原样镜像，不要改。
+# 手动触发时记得在 “Use workflow from” 里选 lyra 分支。
+
+on:
+  workflow_dispatch:
+  # 二改：只有改动 .ci-trigger/ 下文件才触发，避免普通代码 push 排队占机。
+  push:
+    branches:
+      - lyra
+    paths:
+      - ".ci-trigger/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa-intel
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 选择 Xcode
+        run: |
+          set -euo pipefail
+          for candidate in /Applications/Xcode_26.3.app /Applications/Xcode_26.2.app \
+                           /Applications/Xcode_26.1.app /Applications/Xcode_26.0.app \
+                           /Applications/Xcode.app; do
+            if [ -d "$candidate" ]; then
+              echo "DEVELOPER_DIR=$candidate/Contents/Developer" >> "$GITHUB_ENV"
+              echo "使用 $candidate"
+              break
+            fi
+          done
+          xcodebuild -version
+          swift --version
+
+      - name: 读取版本号
+        run: |
+          set -euo pipefail
+          VERSION=$(awk -F' = ' '/^MARKETING_VERSION/ {print $2; exit}' "Sources/iOS&iPadOS/Config/Shared.xcconfig" | tr -d '\r')
+          BETA_NUM=$(awk -F' = ' '/^BETA_NUMBER/ {print $2; exit}' "Sources/iOS&iPadOS/Config/Shared.xcconfig" | tr -d '\r')
+          if [ -z "$BETA_NUM" ]; then BETA_NUM=1; fi
+          # 构建号从新版第一版（run 47）开始为 0，逐次递增。
+          FIRST_BUILD_RUN=47
+          BUILD_NUM=$((GITHUB_RUN_NUMBER - FIRST_BUILD_RUN))
+          if [ "$BUILD_NUM" -lt 0 ]; then BUILD_NUM=58; fi
+          test -n "$VERSION" || { echo "读不到 MARKETING_VERSION" >&2; exit 1; }
+          if [[ "$VERSION" == 0.* ]]; then
+            # 二改：测试版版本显示为「0.1.8 beta1」，后续只递增 BETA_NUMBER。
+            VERSION_LABEL="${VERSION} beta${BETA_NUM}"
+            VERSION_SLUG="${VERSION}-beta${BETA_NUM}"
+          else
+            VERSION_LABEL="$VERSION"
+            VERSION_SLUG="$VERSION"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_LABEL=$VERSION_LABEL" >> "$GITHUB_ENV"
+          echo "VERSION_SLUG=$VERSION_SLUG" >> "$GITHUB_ENV"
+          echo "BETA_NUMBER=$BETA_NUM" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUM" >> "$GITHUB_ENV"
+          echo "版本 $VERSION_LABEL ($BUILD_NUM)"
+
+      - name: 生成 Xcode 工程（xcodegen）
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          cd ios
+          xcodegen generate
+
+      - name: 构建 iOS（未签名）
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -workspace ios/CodaIOS.xcworkspace \
+            -scheme CodaIOS \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$VERSION" \
+            BETA_NUMBER="$BETA_NUMBER" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            build
+
+      - name: 打包 IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Lyra.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist" || true
+          mkdir -p "$RUNNER_TEMP/payload/Payload" dist
+          cp -R "$APP" "$RUNNER_TEMP/payload/Payload/"
+          (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/dist/Lyra-$VERSION_SLUG-$BUILD_NUMBER-unsigned.ipa" Payload)
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa-${{ env.VERSION_SLUG }}-${{ env.BUILD_NUMBER }}
+          path: dist/*.ipa
+          retention-days: 30
+
