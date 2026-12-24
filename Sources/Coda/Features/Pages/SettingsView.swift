@@ -16,6 +16,10 @@ enum SettingsPage: Hashable {
     case storage
     case sync
     case runLog
+    #if os(iOS) && canImport(Hotd0g)
+    /// blobswap 沙盒扩展助手（hotd0g）。
+    case hotd0g
+    #endif
     case about
     case licenses
 }
@@ -67,6 +71,9 @@ struct SettingsView: View {
 
             Section {
                 SettingsPageLink(page: .runLog, title: "运行日志", systemImage: "list.bullet.rectangle")
+                #if os(iOS) && canImport(Hotd0g)
+                SettingsPageLink(page: .hotd0g, title: "hotd0g", systemImage: "bolt.horizontal.circle")
+                #endif
                 SettingsPageLink(page: .about, title: "关于", systemImage: "info.circle")
             }
         }
@@ -96,6 +103,9 @@ struct SettingsPageView: View {
         case .storage: StorageSettingsPage()
         case .sync: SyncSettingsPage()
         case .runLog: RunLogView()
+        #if os(iOS) && canImport(Hotd0g)
+        case .hotd0g: Hotd0gView()
+        #endif
         case .about: AboutSettingsPage()
         case .licenses: OpenSourceLicensesView()
         }

@@ -50,6 +50,8 @@ let package = Package(
             name: "CodaCore",
             dependencies: [
                 .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS])),
+                // hotd0g（blobswap）的 Objective-C 实现，只在 iOS 上编译。
+                .target(name: "Hotd0g", condition: .when(platforms: [.iOS])),
             ],
             path: "Sources/Coda",
             exclude: ["Resources"],
@@ -61,6 +63,15 @@ let package = Package(
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
+            ]
+        ),
+        .target(
+            name: "Hotd0g",
+            path: "Sources/Hotd0g",
+            publicHeadersPath: "include",
+            cSettings: [
+                // 上游按 ARC 编写（无 retain/release）。
+                .unsafeFlags(["-fobjc-arc"], .when(platforms: [.iOS])),
             ]
         ),
         .executableTarget(
