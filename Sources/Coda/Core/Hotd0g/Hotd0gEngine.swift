@@ -11,6 +11,7 @@
 //
 
 #if os(iOS) && canImport(Hotd0g)
+import Combine
 import Foundation
 import UIKit
 import Hotd0g
