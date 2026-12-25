@@ -54,13 +54,15 @@ struct Hotd0gView: View {
                         .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!model.canActivate || model.phase == .active)
+                    .disabled(!model.canActivate)
 
                     switch model.phase {
                     case .active:
-                        Text("激活成功，令牌已就绪。")
+                        Text(model.outcomes.contains { !$0.ok }
+                             ? "已激活，但有路径没拿到权限，见下方「路径结果」。"
+                             : "激活成功，三个路径都已可读写。")
                             .font(Theme.Typography.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(model.outcomes.contains { !$0.ok } ? .orange : .green)
                     case .failed:
                         Text("激活失败，先看一下下方日志：常见原因是证书没有 Siri 权限，或 Bundle ID 与描述文件不匹配。")
                             .font(Theme.Typography.caption)
@@ -71,7 +73,41 @@ struct Hotd0gView: View {
                 } header: {
                     Text("激活")
                 } footer: {
-                    Text("依次为「其它 App 容器」「Media」「Library」三个路径申请令牌，再为第一个路径签发可复制的令牌。")
+                    Text("依次为「其它 App 容器」「Media」「Library」三个路径申请令牌，再为第一个路径签发可复制的令牌。失败的路径会先丢弃 XPC 连接再重试一次。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section {
+                    if model.outcomes.isEmpty {
+                        Text("尚未激活")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(model.outcomes) { outcome in
+                            HStack(spacing: 12) {
+                                Image(systemName: outcome.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(outcome.ok ? Color.green : Color.orange)
+                                    .frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(outcome.name)
+                                    Text(outcome.path)
+                                        .font(Theme.Typography.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                Spacer(minLength: 0)
+                                Text(outcome.ok ? "可读写" : "未拿到")
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(outcome.ok ? Color.green : Color.orange)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("路径结果")
+                } footer: {
+                    Text("Library 常被 Photos 的 File Provider 扩展拒绝（日志里是 Couldn't communicate with a helper application），这是 Photos 扩展自身沙盒的边界，不是签名问题；其它 App 容器与 Media 不受影响。")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }

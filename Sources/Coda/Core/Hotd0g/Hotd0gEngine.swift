@@ -61,6 +61,22 @@ final class Hotd0gModel: ObservableObject {
     @Published private(set) var siriGranted = false
     @Published private(set) var bundleMatches = false
     @Published private(set) var profileFound = false
+    /// 三个目标路径各自的结果，用于如实展示（Library 经常被 Photos 的扩展拒绝）。
+    @Published private(set) var outcomes: [PathOutcome] = []
+
+    struct PathOutcome: Identifiable, Sendable {
+        let path: String
+        let ok: Bool
+        var id: String { path }
+        var name: String {
+            switch path {
+            case "/private/var/mobile/Containers/Data/Application": return "其它 App 容器"
+            case "/private/var/mobile/Media": return "Media"
+            case "/private/var/mobile/Library": return "Library"
+            default: return path
+            }
+        }
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -135,27 +151,39 @@ final class Hotd0gModel: ObservableObject {
         bs_clear_log()
         let targets = Self.targets
 
-        let outcome = await Task.detached(priority: .userInitiated) { () -> (log: String, token: String?, ok: Bool) in
+        let outcome = await Task.detached(priority: .userInitiated) { () -> (log: String, token: String?, ok: Bool, results: [PathOutcome]) in
             var log = ""
+            var results: [PathOutcome] = []
             for path in targets {
-                let granted = path.withCString { bs_grant($0) }
+                var granted = path.withCString { bs_grant($0) }
+                if !granted {
+                    // 扩展崩溃后 proxy 已被带坏，丢掉连接再试一次。
+                    bs_reset_connection()
+                    usleep(300_000)
+                    granted = path.withCString { bs_grant($0) }
+                }
+                results.append(PathOutcome(path: path, ok: granted))
                 log += "(lyra) \(path) readable=\(granted ? "true" : "false")\n"
             }
 
             let issued = Self.issueToken(targets[0])
             let consumed = issued.map { Self.consume($0) } ?? false
             log = Self.readLog() + log
-            return (log, issued, issued != nil && consumed)
+            return (log, issued, issued != nil && consumed, results)
         }.value
 
         logText = Self.trimmed(outcome.log)
+        outcomes = outcome.results
         UserDefaults.standard.set(logText, forKey: Self.logKey)
 
         if outcome.ok, let issued = outcome.token {
             token = issued
             UserDefaults.standard.set(issued, forKey: Self.tokenKey)
             phase = .active
-            RunLog.info(.app, "hotd0g 激活成功")
+            let failed = outcome.results.filter { !$0.ok }.map(\.name)
+            RunLog.info(.app, failed.isEmpty
+                        ? "hotd0g 激活成功：三个路径均可读写"
+                        : "hotd0g 激活成功，未拿到：\(failed.joined(separator: "、"))")
             ToastCenter.shared.show("hotd0g 已激活")
         } else {
             phase = .failed

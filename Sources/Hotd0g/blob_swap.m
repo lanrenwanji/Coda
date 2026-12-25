@@ -307,3 +307,14 @@ bool bs_grant(const char *target_cstr) {
     bs_log("(bs) target=%s\n     resolved=%s\n     readable=%s\n", target.UTF8String, (resolved ?: @"?").UTF8String, after == 0 ? "true" : "false");
     return after == 0;
 }
+
+// 二改增量：上游没有重置入口，连接一旦被扩展崩溃带坏（
+// "Couldn't communicate with a helper application"）后续调用都会复用坏 proxy，
+// 这里补一个丢弃连接的函数，供 Swift 侧重试前调用。
+void bs_reset_connection(void) {
+    g_proxy = nil;
+    if (g_conn) {
+        [g_conn invalidate];
+        g_conn = nil;
+    }
+}
